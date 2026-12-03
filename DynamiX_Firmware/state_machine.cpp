@@ -587,10 +587,10 @@ bool StateMachine::beginStep(uint32_t nowMs) {
     startPhaseClock(nowMs);
     drive_->forgetRunningFrequency();
     // the yoke does one cycle in DRIVE_TO_YOKE_RATIO / frequency seconds
-    const uint32_t expectedUs =
-        step.targetCentiHz == 0 ? 0 : (uint32_t)((uint64_t)DRIVE_TO_YOKE_RATIO * 100000000ULL / step.targetCentiHz);
+    const uint32_t expectedUs = step.targetCentiHz == 0 ? 0
+        : (uint32_t)((uint64_t)DRIVE_TO_YOKE_RATIO * 100000000ULL / (step.targetCentiHz + DRIVE_FREQUENCY_OFFSET_CENTIHZ));
     speedSettle_.start(strokeMin_, strokeMax_, expectedUs, SETTLE_TARGET_PERMILLE, SETTLE_AGREE_PERMILLE,
-                       SETTLE_BAND_PERMILLE, SETTLE_STEADY_HALVES, SETTLE_OFF_TARGET_PERMILLE);
+                       SETTLE_BAND_PERMILLE, SETTLE_STEADY_PERIODS, SETTLE_OFF_TARGET_PERMILLE, SETTLE_SINGLE_CYCLE_US);
     report(Cmd::ESP_debug, "Step %u of %u: %u.%02u Hz, %u cycles", (unsigned)(stepIndex_ + 1),
            (unsigned)stepsExpected_, (unsigned)(step.targetCentiHz / 100), (unsigned)(step.targetCentiHz % 100),
            (unsigned)step.cycles);

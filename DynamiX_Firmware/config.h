@@ -183,13 +183,18 @@ constexpr uint32_t SPEEDUP_TIMEOUT_MS = 10000;
 // step's frequency (see SpeedSettle in stroke_tools.h).
 // Yoke cycles per second = drive Hz / this. Must match DriveToYokeRatio in the GUI (SequenceMath.cs).
 constexpr uint32_t DRIVE_TO_YOKE_RATIO = 10;
-constexpr int32_t SETTLE_TARGET_PERMILLE = 30;  // TUNE: the cycle time must be within 3 % of the target's
-constexpr int32_t SETTLE_AGREE_PERMILLE = 20;   // TUNE: two half cycles agree within 2 %: the speed is steady
+// Measured on the machine (7 runs, 50 to 1200 mm/s): the yoke turns as if the drive ran this much faster
+// than the frequency it was given (+0.08 Hz at 2 Hz, +0.14 Hz at 51 Hz). Without it a slow step looks 4 % fast.
+constexpr int32_t DRIVE_FREQUENCY_OFFSET_CENTIHZ = 10;
+constexpr int32_t SETTLE_TARGET_PERMILLE = 40;  // TUNE: a cycle time within 4 % of the expected one is "on target"
+constexpr int32_t SETTLE_AGREE_PERMILLE = 30;   // TUNE: two cycle times agree within 3 %: the speed is steady
 constexpr int32_t SETTLE_BAND_PERMILLE = 50;    // the middle line is crossed when the position is 5 % of the stroke past it
-// Steady but not on target for this many half cycles in a row: accept it (and say so), if the cycle
+// Steady but not on target for this many cycles in a row: accept it (and say so), if the cycle
 // time is within SETTLE_OFF_TARGET_PERMILLE of the target's (slip). Further off: keep waiting, then Panic.
-constexpr int32_t SETTLE_STEADY_HALVES = 4;
-constexpr int32_t SETTLE_OFF_TARGET_PERMILLE = 150;
+constexpr int32_t SETTLE_STEADY_PERIODS = 8;
+constexpr int32_t SETTLE_OFF_TARGET_PERMILLE = 250;
+// A step whose cycle is this long or longer needs one cycle time on target, not two that agree.
+constexpr uint32_t SETTLE_SINGLE_CYCLE_US = 1000000;
 // Panic if the speed isn't settled after this many target cycles (and at least SPEEDUP_TIMEOUT_MS).
 constexpr uint32_t SETTLE_TIMEOUT_CYCLES = 4;
 
