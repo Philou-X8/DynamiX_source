@@ -459,15 +459,24 @@ void StateMachine::updateOperating(const SensorSample& sample, uint32_t nowMs) {
     const SequenceStep& step = steps_[stepIndex_];
     switch (runPhase_) {
         case RunPhase::SpeedingUp:
-            switch (checkSpeed(step.targetCentiHz, nowMs)) {
-                case SpeedCheck::Waiting:
-                    return;
-                case SpeedCheck::TimedOut:
-                    enterPanic(FaultReason::DriveFault, "didn't reach %u.%02u Hz",
-                               (unsigned)(step.targetCentiHz / 100), (unsigned)(step.targetCentiHz % 100));
-                    return;
-                case SpeedCheck::Reached:
-                    break;
+            if (!speedSettle_.update(position_, sample.timeUs)) {
+                uint32_t timeoutMs = SPEEDUP_TIMEOUT_MS;
+                const uint32_t slowCycles = SETTLE_TIMEOUT_CYCLES * (speedSettle_.expectedPeriodUs() / 1000);
+                if (slowCycles > timeoutMs) {
+                    timeoutMs = slowCycles; // a slow speed needs several of its (long) cycles
+                }
+                if (nowMs - phaseStartMs_ >= timeoutMs) {
+                    enterPanic(FaultReason::DriveFault, "yoke didn't settle at %u.%02u Hz (cycle %lu ms, expected %lu ms)",
+                               (unsigned)(step.targetCentiHz / 100), (unsigned)(step.targetCentiHz % 100),
+                               (unsigned long)(speedSettle_.measuredPeriodUs() / 1000),
+                               (unsigned long)(speedSettle_.expectedPeriodUs() / 1000));
+                }
+                return;
+            }
+            if (speedSettle_.offTarget()) {
+                report(Cmd::ESP_message, "Step %u: steady at a cycle of %lu ms, %lu ms expected (slip?)",
+                       (unsigned)(stepIndex_ + 1), (unsigned long)(speedSettle_.measuredPeriodUs() / 1000),
+                       (unsigned long)(speedSettle_.expectedPeriodUs() / 1000));
             }
             // The step's section starts with its first cycle (below); until
             // then, from here.
@@ -577,6 +586,11 @@ bool StateMachine::beginStep(uint32_t nowMs) {
     runPhase_ = RunPhase::SpeedingUp;
     startPhaseClock(nowMs);
     drive_->forgetRunningFrequency();
+    // the yoke does one cycle in DRIVE_TO_YOKE_RATIO / frequency seconds
+    const uint32_t expectedUs =
+        step.targetCentiHz == 0 ? 0 : (uint32_t)((uint64_t)DRIVE_TO_YOKE_RATIO * 100000000ULL / step.targetCentiHz);
+    speedSettle_.start(strokeMin_, strokeMax_, expectedUs, SETTLE_TARGET_PERMILLE, SETTLE_AGREE_PERMILLE,
+                       SETTLE_BAND_PERMILLE, SETTLE_STEADY_HALVES, SETTLE_OFF_TARGET_PERMILLE);
     report(Cmd::ESP_debug, "Step %u of %u: %u.%02u Hz, %u cycles", (unsigned)(stepIndex_ + 1),
            (unsigned)stepsExpected_, (unsigned)(step.targetCentiHz / 100), (unsigned)(step.targetCentiHz % 100),
            (unsigned)step.cycles);

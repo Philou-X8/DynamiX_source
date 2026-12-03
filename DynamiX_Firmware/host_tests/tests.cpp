@@ -335,6 +335,63 @@ TEST(static_force_fit_waits_for_both_ends_and_both_branches) {
     CHECK(!none.update(5, 1000));
 }
 
+// A yoke whose speed ramps from f0 to f1 (cycles per second), sampled every 2 ms. Returns the time the
+// detector said "at speed" (-1 = never) and the speed then.
+static double runSettle(SpeedSettle& settle, double f0, double f1, double rampCyclesPerS2, double seconds,
+                        double* speedAtDone) {
+    double phase = 0.1, f = f0;
+    for (int i = 0; i < (int)(seconds * 500); i++) {
+        const double dt = 0.002;
+        f = std::fabs(f1 - f) <= rampCyclesPerS2 * dt ? f1 : f + (f1 > f ? 1 : -1) * rampCyclesPerS2 * dt;
+        phase += f * dt;
+        const int32_t pos = crank(phase) + ((i * 7919) % 601) - 300;
+        if (settle.update(pos, (uint32_t)(i * 2000))) {
+            *speedAtDone = f;
+            return i * dt;
+        }
+    }
+    *speedAtDone = f;
+    return -1;
+}
+
+TEST(speed_settle_waits_for_the_ramp_to_end) {
+    SpeedSettle settle;
+    settle.start(100000, 700000, 200000, 30, 20, 50, 4, 150); // target: 5 cycles per second
+    double speed = 0;
+    // from 1 to 5 cycles per second at 2 cycles/s per s: the ramp ends at 2 s
+    const double t = runSettle(settle, 1.0, 5.0, 2.0, 10, &speed);
+    std::printf("    settled after %.2f s at %.2f cycles/s (cycle %lu ms)\n", t, speed, (unsigned long)(settle.measuredPeriodUs() / 1000));
+    CHECK(t > 2.0 && t < 3.5);
+    CHECK(speed > 4.85 && speed < 5.15);
+    CHECK(!settle.offTarget());
+}
+
+TEST(speed_settle_is_quick_when_the_speed_does_not_change) {
+    SpeedSettle settle;
+    settle.start(100000, 700000, 500000, 30, 20, 50, 4, 150); // 2 cycles per second, already there
+    double speed = 0;
+    const double t = runSettle(settle, 2.0, 2.0, 1.0, 10, &speed);
+    CHECK(t > 0 && t < 1.6); // one and a half cycles at most
+    CHECK(!settle.offTarget());
+}
+
+TEST(speed_settle_accepts_a_steady_speed_that_is_off_target) {
+    SpeedSettle settle;
+    settle.start(100000, 700000, 200000, 30, 20, 50, 4, 150); // wants 5 cycles per second, gets 4.4 (slip)
+    double speed = 0;
+    const double t = runSettle(settle, 4.4, 4.4, 1.0, 10, &speed);
+    CHECK(t > 0 && t < 3.0);
+    CHECK(settle.offTarget());
+}
+
+TEST(speed_settle_never_settles_on_a_changing_speed) {
+    SpeedSettle settle;
+    settle.start(100000, 700000, 200000, 30, 20, 50, 4, 150);
+    double speed = 0;
+    const double t = runSettle(settle, 1.0, 5.0, 0.1, 10, &speed); // 0.1 cycle/s per s: 40 s to get there
+    CHECK(t < 0);
+}
+
 TEST(mlx90614_checksum_and_conversion) {
     // CRC-8/SMBUS check value
     const uint8_t digits[9] = {'1', '2', '3', '4', '5', '6', '7', '8', '9'};
@@ -859,6 +916,65 @@ TEST(drive_that_never_answers_is_assumed_at_speed) {
     CHECK(sim->runUntilState(State::Idle, 60000));
     CHECK(sim->count(Cmd::ESP_emergency) == 0);
     CHECK(sim->count(Cmd::ESP_sequence_separator) == 1);
+}
+
+TEST(counting_starts_when_the_yoke_is_really_at_speed) {
+    auto sim = tarredSim();
+    sim->m.answerQueries = false;  // the drive says nothing: only the position can tell
+    sim->m.rampHzPerS = 6;         // 6.7 s to 40 Hz: far longer than the old 3 s guess
+    sim->startRun({{40.0, 3}});
+    double hzAtSpeed = 0;
+    CHECK(sim->runUntil([&] {
+        if (sim->anyText(Cmd::ESP_debug, "at speed, counting")) {
+            hzAtSpeed = sim->m.hz;
+            return true;
+        }
+        return false;
+    }, 30000));
+    std::printf("    counting starts at %.2f Hz (target 40)\n", hzAtSpeed);
+    CHECK(hzAtSpeed > 40 * 0.97);
+    CHECK(sim->runUntilState(State::Idle, 60000));
+    CHECK(sim->count(Cmd::ESP_emergency) == 0);
+    CHECK(sim->count(Cmd::ESP_sequence_separator) == 1);
+}
+
+TEST(every_step_of_a_sweep_starts_at_its_speed) {
+    auto sim = tarredSim();
+    sim->m.answerQueries = false;
+    sim->m.rampHzPerS = 15;
+    sim->startRun({{5.0, 2}, {20.0, 3}, {50.0, 3}, {35.0, 3}});
+    std::vector<double> speeds;
+    size_t seen = 0;
+    CHECK(sim->runUntil([&] {
+        size_t now = 0;
+        for (const GuiEvent& e : g_guiEvents) {
+            if (e.flag == Cmd::ESP_debug && e.text().find("at speed, counting") != std::string::npos) {
+                now++;
+            }
+        }
+        if (now > seen) {
+            seen = now;
+            speeds.push_back(sim->m.hz);
+        }
+        return sim->count(Cmd::ESP_sequence_separator) == 4;
+    }, 120000));
+    const double targets[4] = {5, 20, 50, 35};
+    CHECK(speeds.size() == 4);
+    for (size_t i = 0; i < speeds.size() && i < 4; i++) {
+        std::printf("    step %zu starts at %.2f Hz (target %.0f)\n", i + 1, speeds[i], targets[i]);
+        CHECK(std::fabs(speeds[i] - targets[i]) < 0.03 * targets[i]);
+    }
+    CHECK(sim->runUntilState(State::Idle, 60000));
+    CHECK(sim->count(Cmd::ESP_emergency) == 0);
+}
+
+TEST(yoke_that_never_settles_is_a_fault) {
+    auto sim = tarredSim();
+    sim->m.rampHzPerS = 0.2; // the drive crawls towards 40 Hz: the speed never stops changing
+    sim->startRun({{40.0, 3}});
+    CHECK(sim->runUntilState(State::Panic, Config::SPEEDUP_TIMEOUT_MS + 5000));
+    CHECK(sim->anyText(Cmd::ESP_error, "yoke didn't settle at 40.00 Hz"));
+    CHECK(sim->count(Cmd::ESP_emergency) == 1);
 }
 
 TEST(run_requests_that_are_refused) {

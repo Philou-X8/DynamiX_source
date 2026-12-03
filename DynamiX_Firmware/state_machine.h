@@ -84,7 +84,7 @@ public:
 
 private:
     enum class RunPhase : uint8_t {
-        SpeedingUp, // step frequency sent, waiting for the drive to get there
+        SpeedingUp, // step frequency sent, waiting for the yoke's cycle time to settle (SpeedSettle)
         Counting,   // at speed, counting cycles
         BottomOut,  // every step done, no more points: parking the yoke at the bottom
     };
@@ -235,6 +235,7 @@ private:
     uint32_t lastCycleMs_ = 0;
     uint8_t cyclesDone_ = 0;
     CycleCounter cycleCounter_;
+    SpeedSettle speedSettle_;
 
     // --- Calibration
     CalibrationPhase calibrationPhase_ = CalibrationPhase::FindStroke;

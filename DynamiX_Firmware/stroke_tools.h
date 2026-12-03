@@ -370,3 +370,112 @@ private:
     Branch branch_[2];      // 0 = compression (towards the top), 1 = rebound
     End end_[2];            // 0 = bottom, 1 = top
 };
+
+// Tells when the yoke has reached the speed of a step, from the position alone (the drive's own
+// answers can be lost: the Modbus link is noisy when the inverter runs fast).
+//
+// The yoke is a scotch yoke, so the position is a sine of the crank angle and the crossings of the middle
+// of the stroke are half a cycle apart, going up and going down. The time between two crossings is a
+// half cycle. The speed is reached once
+//   - the last two half cycles agree with each other (the speed stopped changing), and
+//   - the last one matches the cycle time the step's frequency should give (within the tolerance).
+// If the speed is steady but not on target it is accepted after a few more steady half cycles, with
+// offTarget() set (slip: the analysis uses the measured speeds anyway), as long as the cycle time is
+// within a wider tolerance of the target's. Further off than that is more likely a drive still ramping
+// slowly, or a wrong drive to yoke ratio: the caller's timeout decides.
+// Feed it every sample (spike-filtered) from the moment the frequency is sent.
+class SpeedSettle {
+public:
+    // expectedPeriodUs: the time of one cycle at the target speed (0 = no target, only steadiness counts).
+    void start(int32_t strokeMin, int32_t strokeMax, uint32_t expectedPeriodUs, int32_t targetPermille,
+               int32_t agreePermille, int32_t bandPermille, int32_t steadyHalves, int32_t offTargetPermille) {
+        const int64_t span = (int64_t)strokeMax - (int64_t)strokeMin;
+        mid_ = (int32_t)(strokeMin + span / 2);
+        band_ = (int32_t)(span * bandPermille / 1000);
+        expected_ = expectedPeriodUs;
+        targetPermille_ = targetPermille;
+        agreePermille_ = agreePermille;
+        steadyHalves_ = steadyHalves;
+        offTargetPermille_ = offTargetPermille;
+        side_ = Unknown;
+        haveEvent_ = false;
+        halves_ = 0;
+        steady_ = 0;
+        last_ = 0;
+        done_ = false;
+        offTarget_ = false;
+    }
+
+    // True once the speed is reached.
+    bool update(int32_t position, uint32_t timeUs) {
+        if (done_) {
+            return true;
+        }
+        Side now = side_;
+        if (position >= mid_ + band_) {
+            now = Above;
+        } else if (position <= mid_ - band_) {
+            now = Below;
+        }
+        if (now == side_) {
+            return false;
+        }
+        const bool known = side_ != Unknown; // the first side seen is not a crossing: we missed when it happened
+        side_ = now;
+        if (!known) {
+            return false;
+        }
+        if (haveEvent_) {
+            const uint32_t half = timeUs - eventUs_;
+            if (halves_ > 0) {
+                const int64_t big = last_ > half ? last_ : half;
+                const int64_t diff = last_ > half ? (int64_t)last_ - half : (int64_t)half - last_;
+                steady_ = diff * 1000 <= big * agreePermille_ ? steady_ + 1 : 0;
+            }
+            last_ = half;
+            halves_++;
+        }
+        haveEvent_ = true;
+        eventUs_ = timeUs;
+
+        if (steady_ >= 1) {
+            if (expected_ == 0) {
+                done_ = true;
+            } else {
+                const int64_t cycle = (int64_t)last_ * 2;
+                const int64_t diff = cycle > (int64_t)expected_ ? cycle - expected_ : (int64_t)expected_ - cycle;
+                if (diff * 1000 <= (int64_t)expected_ * targetPermille_) {
+                    done_ = true;
+                } else if (steady_ >= steadyHalves_ && diff * 1000 <= (int64_t)expected_ * offTargetPermille_) {
+                    done_ = true;
+                    offTarget_ = true;
+                }
+            }
+        }
+        return done_;
+    }
+
+    bool done() const { return done_; }
+    bool offTarget() const { return offTarget_; }
+    // The last measured cycle time (twice the last half cycle), 0 until two crossings were seen.
+    uint32_t measuredPeriodUs() const { return last_ * 2; }
+    uint32_t expectedPeriodUs() const { return expected_; }
+
+private:
+    enum Side : uint8_t { Unknown, Below, Above };
+    int32_t mid_ = 0;
+    int32_t band_ = 0;
+    uint32_t expected_ = 0;
+    int32_t targetPermille_ = 0;
+    int32_t agreePermille_ = 0;
+    int32_t steadyHalves_ = 0;
+    int32_t offTargetPermille_ = 0;
+    Side side_ = Unknown;
+    bool haveEvent_ = false;
+    uint32_t eventUs_ = 0;
+    uint32_t last_ = 0;     // the last half cycle (us)
+    int32_t halves_ = 0;    // half cycles measured
+    int32_t steady_ = 0;    // consecutive half cycles that agreed with the one before
+    bool done_ = false;
+    bool offTarget_ = false;
+};

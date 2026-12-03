@@ -168,14 +168,30 @@ constexpr uint32_t SAFETY_TRIP_MS = 10;
 constexpr uint32_t SAFETY_CLEAR_MS = 200;
 
 // --- Motor drive -------------------------------------------------------------------
-// While waiting for a speed, the drive is asked for its running frequency this
-// often; the speed counts as reached within the tolerance.
+// Slowing down (calibration, bottom out, TAR): the drive is asked for its running frequency this
+// often; the speed counts as reached within the tolerance. (A run's steps use SpeedSettle instead.)
 constexpr uint32_t DRIVE_QUERY_PERIOD_MS = 200;
 constexpr int32_t SPEED_TOLERANCE_CENTIHZ = 50;   // 0.50 Hz
 // If the drive never answers the query, assume it got there after this long.
 constexpr uint32_t SPEEDUP_ASSUMED_MS = 3000;
 // If it answers but never gets there, Panic after this long.
 constexpr uint32_t SPEEDUP_TIMEOUT_MS = 10000;
+
+// --- Reaching a step's speed (run) -------------------------------------------------
+// The run doesn't trust the drive's answers (lost when the inverter's noise is high) nor a timer: the
+// yoke is at speed when its own cycle time, measured from the position, is steady and matches the
+// step's frequency (see SpeedSettle in stroke_tools.h).
+// Yoke cycles per second = drive Hz / this. Must match DriveToYokeRatio in the GUI (SequenceMath.cs).
+constexpr uint32_t DRIVE_TO_YOKE_RATIO = 10;
+constexpr int32_t SETTLE_TARGET_PERMILLE = 30;  // TUNE: the cycle time must be within 3 % of the target's
+constexpr int32_t SETTLE_AGREE_PERMILLE = 20;   // TUNE: two half cycles agree within 2 %: the speed is steady
+constexpr int32_t SETTLE_BAND_PERMILLE = 50;    // the middle line is crossed when the position is 5 % of the stroke past it
+// Steady but not on target for this many half cycles in a row: accept it (and say so), if the cycle
+// time is within SETTLE_OFF_TARGET_PERMILLE of the target's (slip). Further off: keep waiting, then Panic.
+constexpr int32_t SETTLE_STEADY_HALVES = 4;
+constexpr int32_t SETTLE_OFF_TARGET_PERMILLE = 150;
+// Panic if the speed isn't settled after this many target cycles (and at least SPEEDUP_TIMEOUT_MS).
+constexpr uint32_t SETTLE_TIMEOUT_CYCLES = 4;
 
 // --- Stroke search (TAR and run calibration) -----------------------------------------
 // The motor turns slowly while the position min/max are recorded. The stroke
