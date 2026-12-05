@@ -93,7 +93,7 @@ static_assert(DRIVE_COMM_TIMEOUT_DECISECONDS * 100 > HEARTBEAT_PERIOD_MS,
 // GUI watchdog. The GUI pings (GUI_heartbeat) every 200 ms from its UI thread, so a
 // GUI that is closed, crashed, frozen or unplugged stops pinging. The ESP is powered
 // by the PC and would otherwise keep the motor running. Once a GUI has sent anything,
-// this much silence stops the motor and the ESP goes back to Idle (a Panic stays one).
+// this much silence stops the motor and the ESP goes back to Idle (a safety stop stays).
 // Same idea as the drive's timeout above: a single lost ping already trips it (200 ms
 // period, so ~100 ms of slack before the next one is late). The GUI's side of the
 // heartbeat is the live data above: the GUI disconnects when it stops arriving.
@@ -136,7 +136,7 @@ constexpr uint32_t TEMPERATURE_STALE_MS = 1000;       // no valid read for this 
 constexpr uint32_t TEMPERATURE_RECOVERY_FAILURES = 5; // failed reads in a row -> restart the I2C driver
 
 // --- Safety ----------------------------------------------------------------------
-// Force failsafe: stops the motor (Panic) when the raw load cell reading leaves
+// Force failsafe: stops the motor (safety stop) when the raw load cell reading leaves
 // the window [min, max]. The window protects the load cell itself, so it is
 // centred on the load cell's own calibration (the GUI's option page), never on
 // the GUI's tare: taring with a shock or a fixture mounted must not move it. The GUI sends the
@@ -156,16 +156,21 @@ constexpr uint32_t SAFETY_CONSECUTIVE_SAMPLES = 3;
 // saturated (overload, or a sensor wire is off).
 constexpr int32_t ADC_RAIL_MARGIN = 16;
 
-// No new sensor sample for this long while the motor is driven -> Panic.
+// No new sensor sample for this long while the motor is driven -> safety stop.
 constexpr uint32_t SENSOR_STALL_MS = 100;
 
 // --- Safety circuit (Pins::DRIVE_READY) --------------------------------------------
-// Only the yellow reset button on the machine re-arms the drive: the ESP never
-// sends a fault reset. Relay open this long -> Panic (filters a relay glitch).
+// The drive is re-armed by the yellow reset button on the machine, or by the GUI's Rearm
+// (GUI_rearm: a Modbus fault reset, nothing else ever sends one). Relay open this long ->
+// safety stop (filters a relay glitch).
 constexpr uint32_t SAFETY_TRIP_MS = 10;
-// Relay closed this long after the reset button -> a Panic caused by the safety
-// circuit clears by itself (relay bounce, and the drive settling).
+// Relay closed this long after the reset -> a safety stop caused by the safety circuit
+// clears by itself (relay bounce, and the drive settling).
 constexpr uint32_t SAFETY_CLEAR_MS = 200;
+// After GUI_rearm with the relay still open: wait this long for the drive to close it (the
+// reset takes a moment) before telling the GUI that the circuit can't be cleared (e-stop
+// pressed, door open). It still clears by itself if it closes later.
+constexpr uint32_t SAFETY_REARM_WAIT_MS = 1500;
 
 // --- Motor drive -------------------------------------------------------------------
 // Slowing down (calibration, bottom out): the drive is asked for its running frequency this
@@ -174,7 +179,7 @@ constexpr uint32_t DRIVE_QUERY_PERIOD_MS = 200;
 constexpr int32_t SPEED_TOLERANCE_CENTIHZ = 50;   // 0.50 Hz
 // If the drive never answers the query, assume it got there after this long.
 constexpr uint32_t SPEEDUP_ASSUMED_MS = 3000;
-// If it answers but never gets there, Panic after this long.
+// If it answers but never gets there, safety stop after this long.
 constexpr uint32_t SPEEDUP_TIMEOUT_MS = 10000;
 
 // --- Reaching a step's speed (run) -------------------------------------------------
@@ -190,12 +195,12 @@ constexpr int32_t SETTLE_TARGET_PERMILLE = 40;  // TUNE: a cycle time within 4 %
 constexpr int32_t SETTLE_AGREE_PERMILLE = 30;   // TUNE: two cycle times agree within 3 %: the speed is steady
 constexpr int32_t SETTLE_BAND_PERMILLE = 50;    // the middle line is crossed when the position is 5 % of the stroke past it
 // Steady but not on target for this many cycles in a row: accept it (and say so), if the cycle
-// time is within SETTLE_OFF_TARGET_PERMILLE of the target's (slip). Further off: keep waiting, then Panic.
+// time is within SETTLE_OFF_TARGET_PERMILLE of the target's (slip). Further off: keep waiting, then safety stop.
 constexpr int32_t SETTLE_STEADY_PERIODS = 8;
 constexpr int32_t SETTLE_OFF_TARGET_PERMILLE = 250;
 // A step whose cycle is this long or longer needs one cycle time on target, not two that agree.
 constexpr uint32_t SETTLE_SINGLE_CYCLE_US = 1000000;
-// Panic if the speed isn't settled after this many target cycles (and at least SPEEDUP_TIMEOUT_MS).
+// Safety stop if the speed isn't settled after this many target cycles (and at least SPEEDUP_TIMEOUT_MS).
 constexpr uint32_t SETTLE_TIMEOUT_CYCLES = 4;
 
 // --- Stroke search (bottom out and run calibration) -----------------------------------------
@@ -204,7 +209,7 @@ constexpr uint32_t SETTLE_TIMEOUT_CYCLES = 4;
 constexpr int32_t STROKE_MIN_RANGE_COUNTS = 20000;  // TUNE: ~1 mm on the LVIT (~19,000 counts/mm)
 constexpr uint32_t STROKE_MIN_TIME_MS = 3000;       // look for at least this long
 constexpr uint32_t STROKE_SETTLE_MS = 2000;         // range unchanged (within 1%) this long = found
-constexpr uint32_t STROKE_TIMEOUT_MS = 20000;       // no stroke after this long -> Panic
+constexpr uint32_t STROKE_TIMEOUT_MS = 20000;       // no stroke after this long -> safety stop
 
 // --- Run calibration (GUI_calibrate while Armed) -----------------------------------
 // Measures the stroke and the shock's static force (preload and gas spring). The shock
@@ -229,7 +234,7 @@ constexpr uint32_t CALIBRATION_TIMEOUT_MS = 90000;   // TUNE: whole motion, from
 // above the high one and then back below the low one.
 constexpr int32_t CYCLE_LOW_PERCENT  = 30;
 constexpr int32_t CYCLE_HIGH_PERCENT = 70;
-// While counting, Panic if no cycle completes for this long.
+// While counting, safety stop if no cycle completes for this long.
 constexpr uint32_t CYCLE_TIMEOUT_MS = 10000;
 // Armed (run accepted) but the run never started: back to Idle after this long.
 constexpr uint32_t ARMED_TIMEOUT_MS = 30000;
@@ -263,7 +268,7 @@ constexpr bool BOTTOM_AT_HIGH_POSITION = false;
 // turns a little while it decelerates; the bottom out report gives where it really
 // stopped, use it to adjust this.
 constexpr int32_t BOTTOM_OUT_STOP_PERMILLE = 980; // bottom out in 000.0%
-constexpr uint32_t BOTTOM_OUT_SEEK_TIMEOUT_MS = 20000;   // never passed the stop point -> Panic (one cycle at 2 Hz takes 5 s)
+constexpr uint32_t BOTTOM_OUT_SEEK_TIMEOUT_MS = 20000;   // never passed the stop point -> safety stop (one cycle at 2 Hz takes 5 s)
 constexpr uint32_t BOTTOM_OUT_STOPPED_SETTLE_MS = 500;   // after the drive reports 0 Hz, before reading the position
 
 } // namespace Config

@@ -817,7 +817,7 @@ TEST(calibration_that_never_finds_the_stroke) {
     sim->command(Cmd::GUI_run_request, {1});
     sim->command(Cmd::GUI_calibrate);
     CHECK(sim->runUntilState(State::Panic, Config::CALIBRATION_TIMEOUT_MS + 5000));
-    CHECK(sim->anyText(Cmd::ESP_error, "PANIC: stroke not found (calibration not done within"));
+    CHECK(sim->anyText(Cmd::ESP_error, "Safety stop: stroke not found (calibration not done within"));
     CHECK(sim->count(Cmd::ESP_run_denied) == 1); // the GUI was waiting for the calibration
     CHECK(!sim->m.running);
 }
@@ -861,13 +861,17 @@ TEST(sustained_overload_trips_the_failsafe) {
     };
     sim->run(100);
     CHECK(sim->sm.state() == State::Panic);
-    CHECK(sim->anyText(Cmd::ESP_error, "PANIC: excessive force"));
-    CHECK(sim->count(Cmd::ESP_emergency) == 1);
+    CHECK(sim->anyText(Cmd::ESP_error, "Safety stop: excessive force"));
+    CHECK(sim->count(Cmd::ESP_emergency) >= 1);
     CHECK(!sim->m.running);
     sim->sampleHook = nullptr;
-    sim->command(Cmd::GUI_abort);
+    sim->command(Cmd::GUI_abort); // Stop doesn't clear a safety stop: Rearm does
+    CHECK(sim->sm.state() == State::Panic);
+    CHECK(sim->count(Cmd::ESP_emergency_clear) == 0);
+    sim->command(Cmd::GUI_rearm);
     CHECK(sim->sm.state() == State::Idle);
     CHECK(sim->count(Cmd::ESP_emergency_clear) == 1);
+    CHECK(sim->anyText(Cmd::ESP_message, "Safety cleared"));
 }
 
 // GUI_set_failsafe: [min][max], raw counts.
@@ -887,7 +891,7 @@ TEST(failsafe_window_applies_during_the_bottom_out) {
     sim.run(100);
     // the window still applies to the raw reading: 500000 is outside it
     CHECK(sim.sm.state() == State::Panic);
-    CHECK(sim.anyText(Cmd::ESP_error, "PANIC: excessive force (force 5"));
+    CHECK(sim.anyText(Cmd::ESP_error, "Safety stop: excessive force (force 5"));
     CHECK(!sim.m.running);
 }
 
@@ -913,7 +917,7 @@ TEST(sensor_stall_stops_the_run) {
     sim->sensorsOn = false;
     sim->run(200);
     CHECK(sim->sm.state() == State::Panic);
-    CHECK(sim->anyText(Cmd::ESP_error, "PANIC: sensor stalled"));
+    CHECK(sim->anyText(Cmd::ESP_error, "Safety stop: sensor stalled"));
     CHECK(!sim->m.running);
 }
 
@@ -930,7 +934,7 @@ TEST(drive_error_stops_the_run) {
     sim->run(10);
     CHECK(sim->sm.state() == State::Panic);
     CHECK(sim->anyText(Cmd::ESP_error, "Drive error 0x03 (invalid data) on function 0x06"));
-    CHECK(sim->anyText(Cmd::ESP_error, "PANIC: drive fault"));
+    CHECK(sim->anyText(Cmd::ESP_error, "Safety stop: drive fault"));
     CHECK(!sim->m.running);
 }
 
@@ -1268,7 +1272,7 @@ TEST(estop_during_a_run_and_the_reset_button) {
     CHECK(sim->sm.state() == State::Panic);
     CHECK(!sim->m.running);
     CHECK(sim->count(Cmd::ESP_emergency) == 1);
-    CHECK(sim->anyText(Cmd::ESP_error, "PANIC: safety circuit open"));
+    CHECK(sim->anyText(Cmd::ESP_error, "Safety circuit triggered"));
     // the GUI can't clear it, neither by Stop nor by reconnecting
     sim->command(Cmd::GUI_abort);
     CHECK(sim->sm.state() == State::Panic);
@@ -1287,10 +1291,10 @@ TEST(estop_during_a_run_and_the_reset_button) {
     sim->run(40);
     CHECK(sim->sm.state() == State::Idle);
     CHECK(sim->count(Cmd::ESP_emergency_clear) == 1);
-    CHECK(!sim->wrote(DRIVE_REG_CONTROL, 0x0007)); // never a fault reset
+    CHECK(!sim->wrote(DRIVE_REG_CONTROL, 0x0007)); // the reset button needs no fault reset from the ESP
 }
 
-TEST(software_panic_needs_the_gui_and_a_closed_circuit) {
+TEST(software_stop_needs_rearm_and_a_closed_circuit) {
     auto sim = bottomedOutSim();
     sim->startRun({{10.0, 20}});
     sim->run(2000);
@@ -1298,11 +1302,13 @@ TEST(software_panic_needs_the_gui_and_a_closed_circuit) {
     sim->run(200);
     sim->sensorsOn = true;
     CHECK(sim->sm.state() == State::Panic);
-    sim->run(2000); // the relay never opened: stays in panic until the GUI says so
+    sim->run(2000); // the relay never opened: stays stopped until the operator rearms
     CHECK(sim->sm.state() == State::Panic);
-    sim->command(Cmd::GUI_abort);
+    CHECK(!sim->wrote(DRIVE_REG_CONTROL, 0x0007));
+    sim->command(Cmd::GUI_rearm); // drive reset, and the circuit is closed: cleared at once
     CHECK(sim->sm.state() == State::Idle);
     CHECK(sim->count(Cmd::ESP_emergency_clear) == 1);
+    CHECK(sim->wrote(DRIVE_REG_CONTROL, 0x0007));
 
     // panic, then the e-stop as well: the reset button acknowledges both
     sim->startRun({{10.0, 20}});
@@ -1317,6 +1323,80 @@ TEST(software_panic_needs_the_gui_and_a_closed_circuit) {
     sim->run(Config::SAFETY_CLEAR_MS + 20);
     CHECK(sim->sm.state() == State::Idle);
     CHECK(sim->count(Cmd::ESP_emergency_clear) == 2);
+}
+
+TEST(safety_stop_is_repeated_with_the_live_data) {
+    // a GUI that missed ESP_emergency is told again every heartbeat, and the repeats stop with the stop
+    Sim sim;
+    sim.run(100);
+    sim.safetyReady = false;
+    sim.run(20);
+    CHECK(sim.sm.state() == State::Panic);
+    const int first = sim.count(Cmd::ESP_emergency);
+    CHECK(first >= 1);
+    sim.run(1000);
+    CHECK(sim.count(Cmd::ESP_emergency) - first >= 4);
+    sim.safetyReady = true;
+    sim.run(Config::SAFETY_CLEAR_MS + 20);
+    CHECK(sim.sm.state() == State::Idle);
+    const int last = sim.count(Cmd::ESP_emergency);
+    sim.run(1000);
+    CHECK(sim.count(Cmd::ESP_emergency) == last);
+}
+
+TEST(rearm_with_the_door_still_open) {
+    auto sim = bottomedOutSim();
+    sim->startRun({{10.0, 20}});
+    sim->run(2000);
+    sim->safetyReady = false; // door opened: the drive's ready relay opens
+    sim->run(20);
+    CHECK(sim->sm.state() == State::Panic);
+    CHECK(!sim->wrote(DRIVE_REG_CONTROL, 0x0007));
+    sim->command(Cmd::GUI_rearm); // the drive can't be reset while the door is open: the relay stays open
+    CHECK(sim->wrote(DRIVE_REG_CONTROL, 0x0007));
+    CHECK(sim->sm.state() == State::Panic);
+    CHECK(sim->anyText(Cmd::ESP_message, "Rearm: drive reset sent"));
+    CHECK(!sim->anyText(Cmd::ESP_error, "Rearm failed"));
+    sim->run(Config::SAFETY_REARM_WAIT_MS + 100);
+    CHECK(sim->anyText(Cmd::ESP_error, "Rearm failed: the safety circuit is still triggered"));
+    CHECK(sim->sm.state() == State::Panic);
+    CHECK(sim->count(Cmd::ESP_emergency_clear) == 0);
+    CHECK(!sim->m.running);
+    // the door is closed, Rearm again: the drive closes the relay
+    sim->command(Cmd::GUI_rearm);
+    sim->run(100);
+    sim->safetyReady = true;
+    sim->run(Config::SAFETY_CLEAR_MS + 20);
+    CHECK(sim->sm.state() == State::Idle);
+    CHECK(sim->count(Cmd::ESP_emergency_clear) == 1);
+    CHECK(!sim->m.running); // never starts by itself
+}
+
+TEST(rearm_clears_when_the_circuit_closes_in_time) {
+    auto sim = bottomedOutSim();
+    sim->startRun({{10.0, 20}});
+    sim->run(2000);
+    sim->safetyReady = false;
+    sim->run(20);
+    CHECK(sim->sm.state() == State::Panic);
+    sim->command(Cmd::GUI_rearm);
+    sim->run(300);
+    CHECK(sim->sm.state() == State::Panic);
+    sim->safetyReady = true; // the reset worked: the relay closes
+    sim->run(Config::SAFETY_CLEAR_MS + 20);
+    CHECK(sim->sm.state() == State::Idle);
+    CHECK(sim->count(Cmd::ESP_emergency_clear) == 1);
+    sim->run(Config::SAFETY_REARM_WAIT_MS + 100);
+    CHECK(!sim->anyText(Cmd::ESP_error, "Rearm failed"));
+}
+
+TEST(rearm_when_nothing_is_stopped) {
+    Sim sim;
+    sim.run(100);
+    sim.command(Cmd::GUI_rearm); // the GUI was out of step: it is told the stop is over
+    CHECK(sim.sm.state() == State::Idle);
+    CHECK(sim.count(Cmd::ESP_emergency_clear) == 1);
+    CHECK(!sim.wrote(DRIVE_REG_CONTROL, 0x0007));
 }
 
 TEST(boot_with_the_circuit_open) {
@@ -1417,7 +1497,7 @@ TEST(silent_gui_in_every_state) {
     }
 }
 
-TEST(silent_gui_leaves_a_panic_alone) {
+TEST(silent_gui_leaves_a_safety_stop_alone) {
     auto sim = bottomedOutSim();
     sim->startRun({{10.0, 40}});
     sim->run(2000);
@@ -1427,12 +1507,15 @@ TEST(silent_gui_leaves_a_panic_alone) {
     CHECK(sim->sm.state() == State::Panic);
     sim->guiAlive = false;
     sim->run(2000);
-    CHECK(sim->sm.state() == State::Panic); // only the GUI or the reset button leaves it
+    CHECK(sim->sm.state() == State::Panic); // only Rearm or the reset button leaves it
     CHECK(sim->count(Cmd::ESP_emergency_clear) == 0);
     sim->guiAlive = true;
     sim->run(Sim::GUI_PING_MS + 10);
     CHECK(sim->count(Cmd::ESP_not_connected) == 1);
-    sim->command(Cmd::GUI_check_connection); // the reconnecting GUI acknowledges a software panic
+    sim->command(Cmd::GUI_check_connection); // the reconnecting GUI is told, it doesn't clear it
+    CHECK(sim->sm.state() == State::Panic && sim->count(Cmd::ESP_emergency_clear) == 0);
+    CHECK(sim->anyText(Cmd::ESP_error, "Safety active: sensor stalled"));
+    sim->command(Cmd::GUI_rearm);
     CHECK(sim->sm.state() == State::Idle && sim->count(Cmd::ESP_emergency_clear) == 1);
 }
 

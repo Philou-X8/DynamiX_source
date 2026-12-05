@@ -39,7 +39,7 @@ namespace DynamiX_HMI.Menus
             connectionButton.Text = txt;
         }
 
-        /// <summary> A message; the level comes from its start (ERROR, DENIED, PANIC, Warning, Could not: an error). </summary>
+        /// <summary> A message; the level comes from its start (ERROR, DENIED, Safety, Warning, Could not: an error). </summary>
         public void SetMessage(string txt)
         {
             SetMessage(txt, LooksLikeError(txt) ? LogLevel.Error : LogLevel.Normal);
@@ -85,7 +85,7 @@ namespace DynamiX_HMI.Menus
         {
             return txt.StartsWith("ERROR", StringComparison.OrdinalIgnoreCase)
                 || txt.StartsWith("DENIED", StringComparison.OrdinalIgnoreCase)
-                || txt.StartsWith("PANIC", StringComparison.OrdinalIgnoreCase)
+                || txt.StartsWith("Safety", StringComparison.OrdinalIgnoreCase)
                 || txt.StartsWith("Warning", StringComparison.OrdinalIgnoreCase)
                 || txt.StartsWith("Could not", StringComparison.OrdinalIgnoreCase);
         }

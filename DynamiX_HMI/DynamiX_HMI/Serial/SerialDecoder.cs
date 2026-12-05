@@ -89,6 +89,7 @@ namespace DynamiX_HMI.Serial
         GUI_force_reboot = 43,
         GUI_set_failsafe = 44, // send the forcefailsafe limit
         GUI_heartbeat = 45, // ping every 200 ms; the ESP stops the motor after 300 ms of silence
+        GUI_rearm = 46, // Rearm button: the ESP resets the drive's fault and, if the safety circuit is closed, leaves the safety stop (ESP_emergency_clear)
 
         // optionnal category
         SND_example = 21, // flag of commands ment to be sent through serial port

@@ -21,7 +21,7 @@ const char* faultName(FaultReason reason) {
         case FaultReason::CycleTimeout:     return "no cycles detected";
         case FaultReason::ForceFailsafe:    return "excessive force";
         case FaultReason::StrokeNotFound:   return "stroke not found";
-        case FaultReason::SafetyCircuit:    return "safety circuit open";
+        case FaultReason::SafetyCircuit:    return "safety circuit triggered";
     }
     return "unknown";
 }
@@ -29,7 +29,7 @@ const char* faultName(FaultReason reason) {
 const char* stateName(State state) {
     switch (state) {
         case State::Idle:        return "idle";
-        case State::Panic:       return "panic";
+        case State::Panic:       return "stopped for safety";
         case State::Armed:       return "armed";
         case State::Calibration: return "calibrating";
         case State::Operating:   return "running";
@@ -89,13 +89,16 @@ void StateMachine::handleCommand(const Command& command, uint32_t nowMs) {
             prepareDrive();
             gui_->send(Cmd::ESP_good_connection);
             if (state_ == State::Panic) { // tell the new GUI why nothing works
-                report(Cmd::ESP_error, "PANIC: %s (press the reset button on the machine)",
+                report(Cmd::ESP_error, "Safety active: %s (Rearm clears it once the cause is gone)",
                        faultName(panicReason_));
                 gui_->send(Cmd::ESP_emergency);
             }
             break;
         case Cmd::GUI_abort:
             abort();
+            break;
+        case Cmd::GUI_rearm:
+            onRearm(nowMs);
             break;
         case Cmd::GUI_run_request:
             onRunRequest(command, nowMs);
@@ -162,10 +165,23 @@ void StateMachine::tick(uint32_t nowMs) {
     if (nowMs - lastLiveDataMs_ >= HEARTBEAT_PERIOD_MS) {
         lastLiveDataMs_ = nowMs;
         sendLiveData(nowMs);
+        if (state_ == State::Panic) {
+            // Said again with every live data message: a GUI that missed the first one (or was
+            // somewhere else in its states) is back in its Safety state within 200 ms.
+            gui_->send(Cmd::ESP_emergency);
+        }
     }
     if (inMotionState() && !sensorAlive(nowMs)) {
         enterPanic(FaultReason::SensorStalled, "no sample for %lu ms", (unsigned long)(nowMs - lastSampleMs_));
         return;
+    }
+    if (rearmPending_) {
+        if (state_ != State::Panic) {
+            rearmPending_ = false;
+        } else if (nowMs - rearmSinceMs_ >= SAFETY_REARM_WAIT_MS) {
+            rearmPending_ = false;
+            report(Cmd::ESP_error, "Rearm failed: the safety circuit is still triggered (e-stop pressed or door open?)");
+        }
     }
     if (state_ == State::Armed && nowMs - armedSinceMs_ >= ARMED_TIMEOUT_MS) {
         denyRun("Run cancelled: not started within %lu s", (unsigned long)(ARMED_TIMEOUT_MS / 1000));
@@ -182,7 +198,7 @@ void StateMachine::onRunRequest(const Command& command, uint32_t nowMs) {
         return;
     }
     if (safety_ != Safety::Closed) {
-        denyRun("Run refused: safety circuit open (press the reset button on the machine)");
+        denyRun("Run refused: safety circuit triggered (close the door, release the e-stop, then Rearm)");
         return;
     }
     const unsigned count = command.payloadSize >= 1 ? command.payload[0] : 0;
@@ -216,6 +232,30 @@ void StateMachine::onCalibrate(uint32_t nowMs) {
     turnFinder_.start(STROKE_TURN_HYSTERESIS_COUNTS, STROKE_MIN_RANGE_COUNTS);
     calibrationPhase_ = CalibrationPhase::FindStroke;
     report(Cmd::ESP_debug, "Calibration: looking for the stroke");
+}
+
+// GUI_rearm: the operator's reset button. Resets the drive's fault (the same as the yellow button
+// on the machine) and acknowledges a safety stop. It only works if the cause is gone: the drive's
+// ready relay, i.e. the safety circuit, must close. If it already is closed the stop ends at once;
+// if not, the ESP waits SAFETY_REARM_WAIT_MS for the drive to close it (onSafetyInput leaves the
+// stop when it does) and then says that it couldn't. The motor never starts by itself.
+void StateMachine::onRearm(uint32_t nowMs) {
+    if (state_ != State::Panic) { // the GUI is out of step: nothing to clear, tell it so
+        report(Cmd::ESP_debug, "Rearm: the machine isn't stopped for safety");
+        gui_->send(Cmd::ESP_emergency_clear);
+        return;
+    }
+    if (!drive_->resetFault()) {
+        report(Cmd::ESP_error, "Rearm: drive reset not sent");
+    }
+    panicNeedsGui_ = false; // the operator acknowledged the stop
+    if (safety_ == Safety::Closed) {
+        leavePanic();
+        return;
+    }
+    rearmPending_ = true;
+    rearmSinceMs_ = nowMs;
+    report(Cmd::ESP_message, "Rearm: drive reset sent, waiting for the safety circuit to close");
 }
 
 // Accepted in any state: the window only depends on the load cell, and a
@@ -751,28 +791,22 @@ void StateMachine::goIdle() {
 }
 
 // GUI_abort and GUI_check_connection: stop everything, from any state. A
-// Panic is acknowledged too, but only left once the safety circuit is
-// closed: the drive can only be re-armed by the reset button on the machine.
+// safety stop stays: only GUI_rearm and the machine's reset button leave it.
 void StateMachine::abort() {
     if (state_ == State::Operating) {
         gui_->flushPoints(); // the points up to the stop are worth seeing
     }
-    if (state_ != State::Panic) {
-        goIdle();
+    if (state_ == State::Panic) {
+        stopMotor();
         return;
     }
-    stopMotor();
-    panicNeedsGui_ = false;
-    if (safety_ == Safety::Closed) {
-        leavePanic();
-    } else {
-        report(Cmd::ESP_error, "Still in panic: safety circuit open (press the reset button on the machine)");
-    }
+    goIdle();
 }
 
 void StateMachine::leavePanic() {
+    rearmPending_ = false;
     goIdle();
-    report(Cmd::ESP_message, "Panic cleared");
+    report(Cmd::ESP_message, "Safety cleared");
     gui_->send(Cmd::ESP_emergency_clear);
 }
 
@@ -785,8 +819,8 @@ void StateMachine::prepareDrive() {
 }
 
 // The drive's ready relay, debounced: open for SAFETY_TRIP_MS opens the
-// circuit (Panic), closed for SAFETY_CLEAR_MS closes it. A Panic caused by the
-// circuit clears when it closes: the reset button is the acknowledgement.
+// circuit (safety stop), closed for SAFETY_CLEAR_MS closes it. A stop caused by the
+// circuit clears when it closes: the reset button (or GUI_rearm) is the acknowledgement.
 void StateMachine::onSafetyInput(bool ready, uint32_t nowMs) {
     if (ready != safetyRaw_) {
         safetyRaw_ = ready;
@@ -798,7 +832,7 @@ void StateMachine::onSafetyInput(bool ready, uint32_t nowMs) {
         if (state_ == State::Panic) {
             panicNeedsGui_ = false; // the reset button will acknowledge both
             panicReason_ = FaultReason::SafetyCircuit;
-            report(Cmd::ESP_error, "Safety circuit opened (e-stop, door or drive fault)");
+            report(Cmd::ESP_error, "Safety circuit triggered again (e-stop, door or drive fault)");
         } else {
             enterPanic(FaultReason::SafetyCircuit, "e-stop, door or drive fault");
         }
@@ -818,7 +852,7 @@ bool StateMachine::refuseIfSafetyOpen(const char* what) {
     if (safety_ == Safety::Closed) {
         return false;
     }
-    report(Cmd::ESP_error, "%s refused: safety circuit open (press the reset button on the machine)", what);
+    report(Cmd::ESP_error, "%s refused: safety circuit triggered (close the door, release the e-stop, then Rearm)", what);
     return true;
 }
 
@@ -859,10 +893,13 @@ void StateMachine::enterPanic(FaultReason reason, const char* fmt, ...) {
         vsnprintf(detail, sizeof(detail), fmt, args);
         va_end(args);
     }
-    if (detail[0] != '\0') {
-        report(Cmd::ESP_error, "PANIC: %s (%s)", faultName(reason), detail);
+    if (reason == FaultReason::SafetyCircuit) {
+        report(Cmd::ESP_error, "Safety circuit triggered%s%s%s", detail[0] != '\0' ? " (" : "", detail,
+               detail[0] != '\0' ? ")" : "");
+    } else if (detail[0] != '\0') {
+        report(Cmd::ESP_error, "Safety stop: %s (%s)", faultName(reason), detail);
     } else {
-        report(Cmd::ESP_error, "PANIC: %s", faultName(reason));
+        report(Cmd::ESP_error, "Safety stop: %s", faultName(reason));
     }
     gui_->send(Cmd::ESP_emergency);
     if (was == State::Calibration) {

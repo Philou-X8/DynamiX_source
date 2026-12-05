@@ -20,6 +20,9 @@ public:
     // waiting to be sent), then the frequency back to 0 so a later start
     // doesn't resume at the old speed. Returns false if a frame was refused.
     bool stop();
+    // Fault reset (control command 0x0007): the drive clears its fault, if the cause is gone. Only
+    // GUI_rearm sends it.
+    bool resetFault();
     // A complete frame built elsewhere (a run step, the debug Hz button).
     bool sendFrame(const uint8_t* frame, size_t length);
     // Asks for the running frequency; the answer arrives later (see below).

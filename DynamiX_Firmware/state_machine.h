@@ -19,17 +19,18 @@ class PointBuffer;
 //   Idle --GUI_run_request--> Armed --GUI_calibrate--> Calibration --done--> Armed
 //        --GUI_send_sequence x N, GUI_run_start--> Operating --last step, bottom out--> Idle
 //   Idle --GUI_bottom_out--> BottomOut --done--> Idle
-//   any motion state --fault--> Panic --GUI_abort--> Idle
+//   any motion state --fault--> Panic (the GUI says "safety stop") --GUI_rearm--> Idle
 //   any state --safety circuit open (pin DRIVE_READY not at DRIVE_READY_LEVEL)--> Panic
-//        --reset button on the machine (relay closed again)--> Idle
+//        --reset button on the machine, or GUI_rearm (relay closed again)--> Idle
 //   any state --GUI_abort / GUI_check_connection--> Idle (motor stopped),
-//        except Panic while the safety circuit is open
+//        except Panic, which only GUI_rearm and the reset button leave
 //   any state --no sign of life from the GUI for GUI_TIMEOUT_MS--> Idle (motor stopped),
 //        except Panic, which stays. The GUI is told when it comes back (ESP_not_connected).
 enum class State : uint8_t {
     Idle,        // motor stopped, nothing measured
-    Panic,       // a fault stopped the motor. Left by the machine's reset button for a
-                 // safety circuit fault, by GUI_abort for the others (circuit closed)
+    Panic,       // a fault or the safety circuit stopped the motor (the GUI calls it the safety
+                 // stop). Left by GUI_rearm (the drive is reset, the circuit must be closed) or by
+                 // the machine's reset button, which closes the circuit by itself
     Armed,       // run accepted, waiting for the calibration, the sequence and the start
     Calibration, // run calibration: bottom force, stroke, top force
     Operating,   // running the sequence and streaming points, then the bottom out
@@ -111,6 +112,7 @@ private:
     // --- GUI commands
     void onRunRequest(const Command& command, uint32_t nowMs);
     void onCalibrate(uint32_t nowMs);
+    void onRearm(uint32_t nowMs);
     void onSetFailsafe(const Command& command);
     void onSequenceStep(const Command& command);
     void onRunStart(uint32_t nowMs);
@@ -180,7 +182,9 @@ private:
     bool safetyRaw_ = false;
     uint32_t safetyRawSinceMs_ = 0;
     FaultReason panicReason_ = FaultReason::SafetyCircuit;
-    bool panicNeedsGui_ = false;       // a software fault: GUI_abort acknowledges it
+    bool panicNeedsGui_ = false;       // a software fault: GUI_rearm acknowledges it
+    bool rearmPending_ = false;        // GUI_rearm sent the drive reset, the circuit is still open: waiting
+    uint32_t rearmSinceMs_ = 0;
     uint32_t lastLiveDataMs_ = 0;
     int32_t temperature_ = 0;          // 0.01 degC, 0 = unknown
 

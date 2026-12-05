@@ -19,7 +19,7 @@ namespace DynamiX_HMI.Sequencer
         Starting,
         Running,
         Finished,
-        Panic,
+        Safety,     // the ESP stopped the motor: a fault, or the safety circuit (door, e-stop) opened
     }
 
 
@@ -41,6 +41,9 @@ namespace DynamiX_HMI.Sequencer
 
         /// <summary> True in Idle: nothing running, a run or a bottom out can be started. </summary>
         public bool IsIdle => StateDelegate == DoStateIdle;
+
+        /// <summary> True while the ESP has the motor stopped for safety: only Rearm (or the reset button) leaves it. </summary>
+        public bool IsSafety => StateDelegate == DoStateSafety;
 
         public StateTransition State => lastTransition;
         public StateTransition GetCurrentState()
@@ -75,18 +78,19 @@ namespace DynamiX_HMI.Sequencer
                 return StateTransition.Connecting;
             }
             // The ESP stopped the motor (e-stop, door, drive fault, or a fault it found itself):
-            // Panic from any connected state. The ESP sends it again on each reconnection.
+            // Safety from any connected state. The ESP sends it again on each reconnection.
             else if (command.flag == CommandFlags.ESP_emergency
                      && StateDelegate != DoStateDisconnected
                      && StateDelegate != DoStateConnecting)
             {
                 // TODO: move conditionnal state transitions to the transition functions bellow.
-                if (StateDelegate == DoStatePanic)
+                if (StateDelegate == DoStateSafety)
                 {
                     return StateTransition.None; // already there
                 }
-                StateDelegate = DoStatePanic;
-                return StateTransition.Panic;
+                StateDelegate = DoStateSafety;
+                lastTransition = StateTransition.Safety;
+                return StateTransition.Safety;
             }
 
             // Change the state handler
@@ -259,10 +263,10 @@ namespace DynamiX_HMI.Sequencer
             }
         }
 
-        // Motor stopped by the ESP. Only the ESP leaves Panic: once the safety circuit is
-        // closed again (yellow reset button), plus a GUI_abort (Stop) if the ESP itself
-        // found the fault. Stop is sent to the ESP but doesn't change the state here.
-        private StateTransition DoStatePanic(CommandPacket command)
+        // Motor stopped by the ESP. Only the ESP leaves Safety: when Rearm (GUI_rearm) worked, or the
+        // machine's reset button closed the safety circuit again. It tells us with ESP_emergency_clear.
+        // Stop is sent to the ESP but doesn't change the state here.
+        private StateTransition DoStateSafety(CommandPacket command)
         {
             switch (command.flag)
             {

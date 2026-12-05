@@ -210,8 +210,8 @@ namespace DynamiX_HMI
                 case StateTransition.BottomOut:
                     EnterStateBottomOut();
                     break;
-                case StateTransition.Panic:
-                    EnterStatePanic();
+                case StateTransition.Safety:
+                    EnterStateSafety();
                     break;
                 case StateTransition.Requesting:
                     EnterStateRequesting();
@@ -374,11 +374,25 @@ namespace DynamiX_HMI
             textBoxProject.Text = shown;
         }
 
+        /// <summary>
+        /// Rearm: the operator's own reset button. The ESP resets the drive's fault and, if the safety circuit
+        /// is closed (door shut, e-stop released), leaves the safety stop and answers ESP_emergency_clear, which
+        /// brings the machine back to Idle. If the circuit can't be closed it says so, and the machine stays stopped.
+        /// </summary>
         private void buttonRearm_Click(object sender, EventArgs e)
         {
-            // TODO: request the ESP to attempt to clear drive error, reset safety circuit or any other error
-            // if successful, we'll get an emegency clear message.
-            logger.SetMessage("Requesting Rearm", LogLevel.Debug);
+            if (!machineConnected)
+            {
+                logger.SetMessage("DENIED: Machine not connected");
+                return;
+            }
+            if (!machineController.IsSafety)
+            {
+                logger.SetMessage("Rearm: nothing to clear, the machine is not stopped for safety");
+                return;
+            }
+            logger.SetMessage("Rearm: asking the machine to reset the drive and the safety circuit");
+            serialController.SendGuiCommand(new CommandPacket(CommandFlags.GUI_rearm));
         }
 
         /// <summary>
@@ -548,15 +562,14 @@ namespace DynamiX_HMI
             serialController.SendGuiCommand(new CommandPacket(CommandFlags.GUI_bottom_out));
         }
 
-        private void EnterStatePanic()
+        private void EnterStateSafety()
         {
             // Condition: any connected state
             // Trigger: <ESP_emergency> (the ESP has already stopped the motor)
-            // Actions: tell the user how to get out (the heartbeat goes on: the ESP still needs it)
-            // Transition: Idle on <ESP_emergency_clear>
-            logger.SetState("State PANIC");
-            logger.SetMessage("PANIC: motor stopped. Fix the cause, press the yellow reset button on the machine, "
-                              + "then Stop if the panic doesn't clear by itself");
+            // Actions: tell the user how to get out (the heartbeat goes on: the ESP still needs it), enable Rearm
+            // Transition: Idle on <ESP_emergency_clear> (Rearm worked, or the machine's reset button was pressed)
+            logger.SetState("State Safety");
+            logger.SetMessage("Safety active: the motor is stopped. Deal with the cause (door, e-stop), then press Rearm");
 
 
             groupBoxMachine.Text = "Machine Control: Safety Active";
