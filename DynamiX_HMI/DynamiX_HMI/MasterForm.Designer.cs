@@ -28,6 +28,7 @@
         /// </summary>
         private void InitializeComponent()
         {
+            System.ComponentModel.ComponentResourceManager resources = new System.ComponentModel.ComponentResourceManager(typeof(MasterForm));
             graphPanel1 = new DynamiX_HMI.Grapher.GraphPanel();
             richTextBoxMessages = new RichTextBox();
             buttonConnection = new Button();
@@ -163,7 +164,7 @@
             serialPanel.Dock = DockStyle.Fill;
             serialPanel.Location = new Point(1, 42);
             serialPanel.Margin = new Padding(0);
-            serialPanel.MinimumSize = new Size(200, 160);
+            serialPanel.MinimumSize = new Size(200, 150);
             serialPanel.Name = "serialPanel";
             serialPanel.Size = new Size(248, 160);
             serialPanel.TabIndex = 2;
@@ -804,6 +805,7 @@
             AutoScaleMode = AutoScaleMode.Font;
             ClientSize = new Size(1053, 657);
             Controls.Add(mainSplitContainerLeft);
+            Icon = (Icon)resources.GetObject("$this.Icon");
             Name = "MasterForm";
             Text = "DynamiX Shock Dyno";
             leftGridLayout.ResumeLayout(false);
