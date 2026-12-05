@@ -18,7 +18,7 @@ class PointBuffer;
 //
 //   Idle --GUI_run_request--> Armed --GUI_calibrate--> Calibration --done--> Armed
 //        --GUI_send_sequence x N, GUI_run_start--> Operating --last step, bottom out--> Idle
-//   Idle --GUI_TAR_request / GUI_bottom_out--> Tar --done--> Idle
+//   Idle --GUI_bottom_out--> BottomOut --done--> Idle
 //   any motion state --fault--> Panic --GUI_abort--> Idle
 //   any state --safety circuit open (pin DRIVE_READY not at DRIVE_READY_LEVEL)--> Panic
 //        --reset button on the machine (relay closed again)--> Idle
@@ -33,7 +33,7 @@ enum class State : uint8_t {
     Armed,       // run accepted, waiting for the calibration, the sequence and the start
     Calibration, // run calibration: bottom force, stroke, top force
     Operating,   // running the sequence and streaming points, then the bottom out
-    Tar,         // empty load (TAR only), stroke, then bottom out the scotch yoke
+    BottomOut,   // GUI_bottom_out: find the stroke, then park the scotch yoke at the bottom
 };
 
 enum class FaultReason : uint8_t {
@@ -42,7 +42,7 @@ enum class FaultReason : uint8_t {
     DriveFault,       // the drive answered an error, or didn't reach / leave a speed
     CycleTimeout,     // the motor turns but the position doesn't cycle
     ForceFailsafe,    // the load cell reads over the limit
-    StrokeNotFound,   // calibration / TAR couldn't find the stroke
+    StrokeNotFound,   // calibration / bottom out couldn't find the stroke
     SafetyCircuit,    // the drive's ready relay opened: e-stop, door, or a drive fault
 };
 
@@ -93,12 +93,11 @@ private:
         SlowDown,   // CALIBRATION_FIT_CENTIHZ sent, waiting for the drive to report it
         Fit,        // one slow cycle: the static force line
     };
-    enum class TarPhase : uint8_t {
-        EmptyLoad,  // motor stopped: average the force with nothing on the bench (TAR only)
+    enum class BottomOutRequestPhase : uint8_t {
         FindStroke, // motor turning slowly: record the position min/max
-        BottomOut,  // park the yoke at the bottom
+        Park,       // park the yoke at the bottom (see BottomOutPhase)
     };
-    // The bottom out, shared by the TAR, GUI_bottom_out and the end of a run.
+    // Parking the yoke at the bottom, shared by GUI_bottom_out and the end of a run.
     enum class BottomOutPhase : uint8_t {
         SlowDown,   // BOTTOM_OUT_CENTIHZ sent, waiting for the drive to report it
         SlowSettle, // the speed is reported: let it settle before arming the stop point
@@ -115,7 +114,7 @@ private:
     void onSetFailsafe(const Command& command);
     void onSequenceStep(const Command& command);
     void onRunStart(uint32_t nowMs);
-    void onTarRequest(bool measureEmptyLoad, uint32_t nowMs);
+    void onBottomOutRequest(uint32_t nowMs);
     void onDebugDriveFrame(const Command& command);
     void onReboot();
     void onGuiLost(uint32_t nowMs);
@@ -124,7 +123,7 @@ private:
     bool safetyChecksPass();
     void updateCalibration(uint32_t nowMs);
     void updateOperating(const SensorSample& sample, uint32_t nowMs);
-    void updateTar(uint32_t nowMs);
+    void updateBottomOutState(uint32_t nowMs);
 
     // --- Run
     void startRun(uint32_t nowMs);
@@ -135,9 +134,9 @@ private:
     // --- Calibration
     void finishCalibration(uint32_t nowMs);
 
-    // --- TAR
-    bool startTarMotion(uint32_t nowMs);
-    void finishTar();
+    // --- Bottom out request (GUI_bottom_out)
+    bool startStrokeSearchMotion(uint32_t nowMs);
+    void finishBottomOutRequest();
 
     // --- Bottom out (any motion state)
     bool startBottomOut(uint32_t nowMs);
@@ -162,7 +161,7 @@ private:
     void setStroke(int32_t strokeMin, int32_t strokeMax);
     bool startMotor(uint16_t centiHz);
     void sendCalibrationData();
-    void sendTarData(int32_t force);
+    void sendBottomOutData();
     void sendLiveData(uint32_t nowMs);
     void report(uint8_t flag, const char* fmt, ...) PRINTF_FORMAT(3, 4);
     bool inMotionState() const;
@@ -204,18 +203,15 @@ private:
     bool strokeKnown_ = false;
     int32_t strokeMin_ = 0;
     int32_t strokeMax_ = 0;
-    bool emptyLoadKnown_ = false;
-    int32_t emptyLoad_ = 0;      // TAR: force with nothing on the bench
     int32_t bottomForce_ = 0;    // calibration: static force (shock mounted) at the bottom of the stroke
     int32_t topForce_ = 0;       // calibration: static force at the top (a line fit, see StaticForceFit)
     int32_t forceMin_ = 0;       // failsafe window, raw counts (GUI_set_failsafe)
     int32_t forceMax_ = 0;
 
-    // --- Phase bookkeeping (Calibration, Operating, Tar)
+    // --- Phase bookkeeping (Calibration, Operating, BottomOut)
     uint32_t phaseStartMs_ = 0;
     uint32_t lastQueryMs_ = 0;   // last running-frequency query
-    RestForce restForce_;        // TAR empty load
-    StrokeFinder strokeFinder_;  // TAR: stroke from a settled range
+    StrokeFinder strokeFinder_;  // bottom out request: stroke from a settled range
     BottomOutPhase bottomOutPhase_ = BottomOutPhase::SlowDown;
     EndApproach approach_;       // bottom out stop point, calibration slow-down point
 
@@ -243,7 +239,6 @@ private:
     TurnStrokeFinder turnFinder_;
     StaticForceFit staticFit_;
 
-    // --- Tar
-    TarPhase tarPhase_ = TarPhase::EmptyLoad;
-    bool tarMeasuresEmptyLoad_ = false;
+    // --- Bottom out request
+    BottomOutRequestPhase bottomOutRequestPhase_ = BottomOutRequestPhase::FindStroke;
 };

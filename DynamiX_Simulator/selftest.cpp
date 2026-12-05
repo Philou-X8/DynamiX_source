@@ -1,4 +1,4 @@
-// Talks to DynamiX_Simulator.dll the way the HMI does: handshake, TAR, a run of two speeds with its calibration,
+// Talks to DynamiX_Simulator.dll the way the HMI does: handshake, bottom out, a run of two speeds with its calibration,
 // then a reboot. Prints what happened and returns 0 if everything came back as it should.
 // The simulation runs 4x faster than real time here, so the heartbeat is sent every 50 ms.
 #include <windows.h>
@@ -161,15 +161,15 @@ int main() {
         send(Cmd::GUI_set_failsafe, {(uint8_t)(lo >> 16), (uint8_t)(lo >> 8), (uint8_t)lo, (uint8_t)(hi >> 16), (uint8_t)(hi >> 8), (uint8_t)hi});
     }
 
-    // TAR
-    send(Cmd::GUI_TAR_request);
-    check(wait([] { return count(Cmd::ESP_tar_data) == 1; }, 90000), "TAR finished");
-    check(count(Cmd::ESP_emergency) == 0, "no panic during the TAR");
-    if (const Frame* tar = last(Cmd::ESP_tar_data)) {
-        const int32_t lo = int24(tar->payload, 0), hi = int24(tar->payload, 3), empty = int24(tar->payload, 6);
-        std::printf("     TAR: position %d..%d (%.1f mm), empty load %d counts (%.1f N)\n", lo, hi, (hi - lo) * 0.000056267, empty, (empty + 18469) * 0.0050718);
-        check(std::abs((hi - lo) * 0.000056267 - 25.0) < 1.0, "TAR stroke is 25 mm");
-        check(std::abs((empty + 18469) * 0.0050718 - 13.4) < 1.0, "TAR empty load is the fixture's 13.4 N");
+    // bottom out
+    send(Cmd::GUI_bottom_out);
+    check(wait([] { return count(Cmd::ESP_bottom_out_data) == 1; }, 90000), "bottom out finished");
+    check(count(Cmd::ESP_emergency) == 0, "no panic during the bottom out");
+    if (const Frame* bo = last(Cmd::ESP_bottom_out_data)) {
+        check(bo->payload.size() == 6, "bottom out data is 6 bytes");
+        const int32_t lo = int24(bo->payload, 0), hi = int24(bo->payload, 3);
+        std::printf("     bottom out: position %d..%d (%.1f mm)\n", lo, hi, (hi - lo) * 0.000056267);
+        check(std::abs((hi - lo) * 0.000056267 - 25.0) < 1.0, "bottom out stroke is 25 mm");
     }
     wait([] { return count(Cmd::ESP_message) >= 2; }, 1500);
 

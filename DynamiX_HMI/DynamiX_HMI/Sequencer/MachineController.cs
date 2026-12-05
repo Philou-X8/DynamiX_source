@@ -13,7 +13,7 @@ namespace DynamiX_HMI.Sequencer
         Disconnected,
         Connecting,
         Connected, // idle
-        Tar,
+        BottomOut,
         Requesting,
         Calibrating,
         Starting,
@@ -39,7 +39,7 @@ namespace DynamiX_HMI.Sequencer
 
         }
 
-        /// <summary> True in Idle: nothing running, a run or a TAR can be started. </summary>
+        /// <summary> True in Idle: nothing running, a run or a bottom out can be started. </summary>
         public bool IsIdle => StateDelegate == DoStateIdle;
 
         public StateTransition State => lastTransition;
@@ -139,24 +139,24 @@ namespace DynamiX_HMI.Sequencer
                 case CommandFlags.GUI_click_start:
                     StateDelegate = DoStateRequesting;
                     return StateTransition.Requesting;
-                case CommandFlags.GUI_TAR_request:
-                    StateDelegate = DoStateTar;
-                    return StateTransition.Tar;
+                case CommandFlags.GUI_bottom_out:
+                    StateDelegate = DoStateBottomOut;
+                    return StateTransition.BottomOut;
                 default:
                     return StateTransition.None;
             }
 
         }
 
-        // TAR running on the ESP: no run can be started until it ends.
-        private StateTransition DoStateTar(CommandPacket command)
+        // Bottom out running on the ESP: no run can be started until it ends.
+        private StateTransition DoStateBottomOut(CommandPacket command)
         {
             switch (command.flag)
             {
-                case CommandFlags.ESP_tar_data:         // TAR done (the new stroke and empty load)
+                case CommandFlags.ESP_bottom_out_data:  // done (the stroke it measured)
                     StateDelegate = DoStateIdle;
                     return StateTransition.Connected;
-                case CommandFlags.ESP_run_denied:       // TAR refused
+                case CommandFlags.ESP_run_denied:       // bottom out refused
                     StateDelegate = DoStateIdle;
                     return StateTransition.Connected;
                 case CommandFlags.GUI_abort:

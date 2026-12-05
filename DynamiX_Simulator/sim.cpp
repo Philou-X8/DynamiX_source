@@ -91,7 +91,7 @@ constexpr double DRIVE_TO_YOKE = 10.0;      // drive Hz per yoke revolution per 
 constexpr double DRIVE_RAMP_HZ_PER_S = 15.0;
 
 // Load cell
-constexpr double FIXTURE_N = 13.4;          // what the load cell reads with nothing mounted (the TAR measures it)
+constexpr double FIXTURE_N = 13.4;          // what the load cell reads with nothing mounted
 
 // The shock: static force (preload, then a gas spring) and damping that differs in compression and rebound
 constexpr double PRELOAD_N = 100.0;
@@ -118,8 +118,7 @@ struct Plant {
     double setHz = 0;
     double hz = 0;                  // the drive's real output frequency
     double revolutions = 0.03;      // yoke turns; 0 = bottom of the stroke
-    bool shockMounted = false;
-    bool autoMount = true;          // the shock is taken off for a TAR and put back after it
+    bool shockMounted = true;       // a shock is on the machine (the GUI's tare then includes it)
     double tempC = AMBIENT_C;
     uint32_t noise = 12345;
 
@@ -384,7 +383,6 @@ struct Firmware {
 
 std::unique_ptr<Firmware> g_fw;
 uint32_t g_rebootAtMs = 0;
-State g_lastState = State::Idle;
 
 void clearLinks() {
     g_inbound.clear();
@@ -418,22 +416,10 @@ void tick() {
     fw.sm.tick(nowMs);
     fw.drive.keepAlive(nowMs, Config::HEARTBEAT_PERIOD_MS);
 
-    // The shock is taken off for a TAR (nothing mounted: the empty load) and put back after it
-    const State state = fw.sm.state();
-    if (g_plant.autoMount && state != g_lastState) {
-        if (state == State::Tar) {
-            g_plant.shockMounted = false;
-        } else if (g_lastState == State::Tar) {
-            g_plant.shockMounted = true;
-        }
-    }
-    g_lastState = state;
-
     if (g_rebootAtMs != 0 && nowMs >= g_rebootAtMs) {
         g_rebootAtMs = 0;
         clearLinks();
         g_fw = std::make_unique<Firmware>(); // the ESP32 restarts: new state, the machine goes on turning
-        g_lastState = State::Idle;
     }
 }
 
@@ -489,7 +475,6 @@ __declspec(dllexport) int dynamix_sim_open() {
         g_plant = Plant();
         g_nowMs = 1000;
         g_rebootAtMs = 0;
-        g_lastState = State::Idle;
         clearLinks();
         g_outbound.clear();
         g_fw = std::make_unique<Firmware>();
@@ -536,12 +521,10 @@ __declspec(dllexport) int dynamix_sim_available() {
     return (int)g_outbound.size();
 }
 
-// 1 = a shock is mounted on the machine, 0 = nothing mounted. By default the simulator takes the shock off
-// during a TAR and puts it back after; this sets it by hand and turns that off.
+// 1 = a shock is mounted on the machine (the default), 0 = nothing mounted.
 __declspec(dllexport) void dynamix_sim_set_shock_mounted(int mounted) {
     std::lock_guard<std::mutex> guard(g_lock);
     g_plant.shockMounted = mounted != 0;
-    g_plant.autoMount = false;
 }
 
 // Simulation speed against real time (1 = real time). Only for tests: the HMI's heartbeat runs on the real clock.

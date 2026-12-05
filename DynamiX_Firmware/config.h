@@ -120,7 +120,7 @@ constexpr uint32_t ADC_RETRY_MS = 2000;  // wait between two start-up attempts
 
 // --- Load cell sign ---------------------------------------------------------------
 // true: the force is negated as soon as it is read, so compressing the shock
-// gives a positive force. Everything after the ADC (failsafe, TAR, live data,
+// gives a positive force. Everything after the ADC (failsafe, live data,
 // points sent to the GUI) sees the flipped value. Same as swapping the load
 // cell's signal wires; set it back to false if they ever get swapped.
 constexpr bool INVERT_FORCE = true;
@@ -139,7 +139,7 @@ constexpr uint32_t TEMPERATURE_RECOVERY_FAILURES = 5; // failed reads in a row -
 // Force failsafe: stops the motor (Panic) when the raw load cell reading leaves
 // the window [min, max]. The window protects the load cell itself, so it is
 // centred on the load cell's own calibration (the GUI's option page), never on
-// the TAR: a TAR run with a shock mounted must not move it. The GUI sends the
+// the GUI's tare: taring with a shock or a fixture mounted must not move it. The GUI sends the
 // window with GUI_set_failsafe on every connection; until then, this default
 // (centred on 0 counts) is used.
 constexpr bool FORCE_FAILSAFE_ENABLED = true;
@@ -168,7 +168,7 @@ constexpr uint32_t SAFETY_TRIP_MS = 10;
 constexpr uint32_t SAFETY_CLEAR_MS = 200;
 
 // --- Motor drive -------------------------------------------------------------------
-// Slowing down (calibration, bottom out, TAR): the drive is asked for its running frequency this
+// Slowing down (calibration, bottom out): the drive is asked for its running frequency this
 // often; the speed counts as reached within the tolerance. (A run's steps use SpeedSettle instead.)
 constexpr uint32_t DRIVE_QUERY_PERIOD_MS = 200;
 constexpr int32_t SPEED_TOLERANCE_CENTIHZ = 50;   // 0.50 Hz
@@ -198,7 +198,7 @@ constexpr uint32_t SETTLE_SINGLE_CYCLE_US = 1000000;
 // Panic if the speed isn't settled after this many target cycles (and at least SPEEDUP_TIMEOUT_MS).
 constexpr uint32_t SETTLE_TIMEOUT_CYCLES = 4;
 
-// --- Stroke search (TAR and run calibration) -----------------------------------------
+// --- Stroke search (bottom out and run calibration) -----------------------------------------
 // The motor turns slowly while the position min/max are recorded. The stroke
 // is found once the range is wide enough and has stopped growing.
 constexpr int32_t STROKE_MIN_RANGE_COUNTS = 20000;  // TUNE: ~1 mm on the LVIT (~19,000 counts/mm)
@@ -234,19 +234,16 @@ constexpr uint32_t CYCLE_TIMEOUT_MS = 10000;
 // Armed (run accepted) but the run never started: back to Idle after this long.
 constexpr uint32_t ARMED_TIMEOUT_MS = 30000;
 
-// --- TAR / bottom out (GUI_TAR_request, GUI_bottom_out, end of a run) ---------------------
-// TAR: empty load (motor stopped), then the stroke at TAR_CENTIHZ, then the
-// bottom out. The bottom out (also on its own, and after every run) first slows
-// the motor to BOTTOM_OUT_CENTIHZ, whatever it was turning at, and waits until
-// the drive reports that speed. Only then does it look for TAR_STOP_PERMILLE,
-// the point on the yoke's way down where the stop is sent.
-constexpr uint32_t TAR_SETTLE_MS = 500;           // motor stopped, wait before measuring the empty load
-constexpr uint32_t TAR_EMPTY_LOAD_SAMPLES = 500;  // empty load averaged over ~1 s
-constexpr uint16_t TAR_CENTIHZ = 500;             // TUNE: 5 Hz, the stroke search of the TAR
+// --- Bottom out (GUI_bottom_out, end of a run) ---------------------------------------------
+// GUI_bottom_out: the stroke at BOTTOM_OUT_SEARCH_CENTIHZ, then the bottom out. The bottom
+// out (also after every run) first slows the motor to BOTTOM_OUT_CENTIHZ, whatever it was
+// turning at, and waits until the drive reports that speed. Only then does it look for
+// BOTTOM_OUT_STOP_PERMILLE, the point on the yoke's way down where the stop is sent.
+constexpr uint16_t BOTTOM_OUT_SEARCH_CENTIHZ = 500;   // TUNE: 5 Hz, the stroke search of GUI_bottom_out
 // The bottom out speed: 1 to 2 Hz. The slower it turns when the stop is sent, the
 // shorter the distance it coasts while the drive decelerates, so the less it
-// overshoots after a fast run. TUNE: raising TAR_STOP_PERMILLE may be needed
-// after lowering this (the TAR report says where it stopped).
+// overshoots after a fast run. TUNE: raising BOTTOM_OUT_STOP_PERMILLE may be needed
+// after lowering this (the bottom out report says where it stopped).
 constexpr uint16_t BOTTOM_OUT_CENTIHZ = 200;      // 2 Hz
 // The slow-down is only over when the drive REPORTS the speed, within this tight
 // window (the run's 0.5 Hz window would be a quarter of 2 Hz)...
@@ -263,10 +260,10 @@ constexpr uint32_t BOTTOM_OUT_TIMEOUT_MS = 40000;
 constexpr bool BOTTOM_AT_HIGH_POSITION = false;
 // TUNE: the stop command is sent when the yoke, moving towards the bottom,
 // passes this point (in 0.1 % of the stroke, 1000 = bottom). The motor still
-// turns a little while it decelerates; the TAR report gives where it really
+// turns a little while it decelerates; the bottom out report gives where it really
 // stopped, use it to adjust this.
-constexpr int32_t TAR_STOP_PERMILLE = 980; // bottom out in 000.0%
-constexpr uint32_t TAR_SEEK_TIMEOUT_MS = 20000;   // never passed the stop point -> Panic (one cycle at 2 Hz takes 5 s)
-constexpr uint32_t TAR_STOPPED_SETTLE_MS = 500;   // after the drive reports 0 Hz, before reading the position
+constexpr int32_t BOTTOM_OUT_STOP_PERMILLE = 980; // bottom out in 000.0%
+constexpr uint32_t BOTTOM_OUT_SEEK_TIMEOUT_MS = 20000;   // never passed the stop point -> Panic (one cycle at 2 Hz takes 5 s)
+constexpr uint32_t BOTTOM_OUT_STOPPED_SETTLE_MS = 500;   // after the drive reports 0 Hz, before reading the position
 
 } // namespace Config

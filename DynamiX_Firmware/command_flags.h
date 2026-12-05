@@ -35,11 +35,10 @@ constexpr uint8_t ESP_live_data       = 52;  // every HEARTBEAT_PERIOD_MS, in ev
                                              // GUI the ESP is alive, see GUI_heartbeat). payload: position,
                                              // stroke min, stroke max, force (int24 each, raw counts),
                                              // temperature (int24, 0.01 degC, IR sensor). 0 for what isn't
-                                             // known (no stroke before a TAR or a calibration, sensors not
+                                             // known (no stroke before a bottom out or a calibration, sensors not
                                              // delivering, no valid temperature read for 1 s).
-constexpr uint8_t ESP_tar_data        = 53;  // end of a TAR or a GUI_bottom_out. payload: pos min, pos max,
-                                             // force (TAR: the empty load; bottom out: the current force);
-                                             // int24 each, raw counts
+constexpr uint8_t ESP_bottom_out_data = 53;  // end of a GUI_bottom_out. payload: pos min, pos max
+                                             // (the stroke just measured); int24 each, raw counts
 constexpr uint8_t ESP_run_denied      = 55;  // the run request / calibration / start was refused or failed
                                              // before the run started; the ESP is back to Idle (or Panic)
 constexpr uint8_t ESP_not_connected   = 56;  // answer to a GUI_heartbeat when no GUI was linked: the ESP rebooted,
@@ -51,9 +50,9 @@ constexpr uint8_t GUI_check_connection = 12; // ping; also stops everything and 
 constexpr uint8_t GUI_run_request      = 14; // payload: number of GUI_send_sequence steps that will follow (1 byte)
 constexpr uint8_t GUI_run_start        = 15;
 constexpr uint8_t GUI_wave_format      = 16; // (not used)
-constexpr uint8_t GUI_TAR_request      = 17; // measure the empty load, find the stroke, bottom out (machine
-                                             // must be empty). Ends with ESP_tar_data
-constexpr uint8_t GUI_bottom_out       = 18; // same without the empty load measurement. Ends with ESP_tar_data
+// 17 was GUI_TAR_request: the tare is now the GUI's own (it averages the live data), nothing is sent
+constexpr uint8_t GUI_bottom_out       = 18; // find the stroke, then park the yoke at the bottom. Ends with
+                                             // ESP_bottom_out_data (or ESP_run_denied). Idle only
 constexpr uint8_t GUI_abort            = 19; // stop the motor, back to Idle (also clears Panic)
 constexpr uint8_t GUI_calibrate        = 40; // while Armed: run calibration (no payload), ends with
                                              // ESP_calibration_data (or ESP_run_denied)

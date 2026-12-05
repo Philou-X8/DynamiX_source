@@ -207,17 +207,6 @@ TEST(stroke_permille) {
     CHECK(strokePermille(400000, 5, 5, true) == 0); // no stroke
 }
 
-TEST(rest_force_settles_then_averages) {
-    RestForce r;
-    r.start(1000, 500, 4);
-    CHECK(!r.update(999999, 1200)); // still settling: ignored
-    CHECK(!r.update(10, 1500));
-    CHECK(!r.update(20, 1502));
-    CHECK(!r.update(30, 1504));
-    CHECK(r.update(40, 1506));
-    CHECK(r.value() == 25);
-}
-
 TEST(end_approach_fires_once_on_the_way_to_the_end) {
     // bottom = low positions, stop at 80 % towards it
     EndApproach a;
@@ -639,10 +628,10 @@ struct Sim {
     }
 };
 
-static std::unique_ptr<Sim> tarredSim() {
+static std::unique_ptr<Sim> bottomedOutSim() {
     auto sim = std::make_unique<Sim>();
     sim->run(200);
-    sim->command(Cmd::GUI_TAR_request);
+    sim->command(Cmd::GUI_bottom_out);
     sim->runUntilState(State::Idle, 60000);
     sim->m.shockMounted = true;
     g_guiEvents.clear();
@@ -659,29 +648,30 @@ TEST(connect) {
     CHECK(!sim.m.running);
 }
 
-TEST(tar_measures_empty_load_and_bottoms_out) {
+TEST(bottom_out_finds_the_stroke_and_parks_at_the_bottom) {
     Sim sim;
     sim.run(200);
-    sim.command(Cmd::GUI_TAR_request);
-    CHECK(sim.sm.state() == State::Tar);
-    bool reachedTarSpeed = false;
+    sim.command(Cmd::GUI_bottom_out);
+    CHECK(sim.sm.state() == State::BottomOut);
+    bool reachedSearchSpeed = false;
     CHECK(sim.runUntil([&] {
-        reachedTarSpeed = reachedTarSpeed || sim.m.setHz == Config::TAR_CENTIHZ / 100.0;
-        return sim.sm.state() != State::Tar;
+        reachedSearchSpeed = reachedSearchSpeed || sim.m.setHz == Config::BOTTOM_OUT_SEARCH_CENTIHZ / 100.0;
+        return sim.sm.state() != State::BottomOut;
     }, 60000));
     CHECK(sim.sm.state() == State::Idle);
-    CHECK(reachedTarSpeed);
+    CHECK(reachedSearchSpeed);
     CHECK(!sim.m.running && sim.m.setHz == 0);
     CHECK(sim.count(Cmd::ESP_emergency) == 0);
-    CHECK(sim.anyText(Cmd::ESP_message, "TAR done"));
+    CHECK(sim.anyText(Cmd::ESP_message, "Bottom out done"));
     if (const GuiEvent* done = sim.last(Cmd::ESP_message)) std::printf("    %s\n", done->text().c_str());
     CHECK(sim.count(Cmd::ESP_calibration_data) == 0);
-    const GuiEvent* tar = sim.last(Cmd::ESP_tar_data);
-    CHECK(tar != nullptr && tar->payload.size() == 9);
-    if (tar) {
-        CHECK(std::abs(readInt24BE(&tar->payload[0]) - 100000) < 3000);
-        CHECK(std::abs(readInt24BE(&tar->payload[3]) - 700000) < 3000);
-        CHECK(std::abs(readInt24BE(&tar->payload[6]) - 14000) < 50);
+    // the stroke only: no force (the GUI's tare is its own)
+    CHECK(sim.count(Cmd::ESP_bottom_out_data) == 1);
+    const GuiEvent* data = sim.last(Cmd::ESP_bottom_out_data);
+    CHECK(data != nullptr && data->payload.size() == 6);
+    if (data) {
+        CHECK(std::abs(readInt24BE(&data->payload[0]) - 100000) < 3000);
+        CHECK(std::abs(readInt24BE(&data->payload[3]) - 700000) < 3000);
     }
     // stopped on the bottom side of the stroke
     const double turn = std::fmod(sim.m.revolutions, 1.0);
@@ -689,8 +679,20 @@ TEST(tar_measures_empty_load_and_bottoms_out) {
     if (g_failures) sim.printLog();
 }
 
+TEST(bottom_out_does_not_wait_for_an_empty_bench) {
+    // no motor-stopped measurement any more: the yoke turns right away, whatever the load cell reads
+    Sim sim;
+    sim.m.shockMounted = true;
+    sim.run(200);
+    sim.command(Cmd::GUI_bottom_out);
+    sim.run(300);
+    CHECK(sim.sm.state() == State::BottomOut);
+    CHECK(sim.m.running && sim.m.setHz == Config::BOTTOM_OUT_SEARCH_CENTIHZ / 100.0);
+    CHECK(!sim.anyText(Cmd::ESP_message, "empty"));
+}
+
 TEST(run_counts_the_requested_cycles) {
-    auto sim = tarredSim();
+    auto sim = bottomedOutSim();
     sim->startRun({{10.0, 5}, {20.0, 3}});
     CHECK(sim->count(Cmd::ESP_run_accepted) == 1);
     CHECK(sim->count(Cmd::ESP_calibration_data) == 1);
@@ -742,7 +744,7 @@ TEST(run_counts_the_requested_cycles) {
 
 // ESP_calibration_data: [min][max][static force at the bottom][static force at the top]
 TEST(calibration_measures_the_stroke_and_the_static_force) {
-    auto sim = tarredSim(); // the TAR parks the yoke near the bottom
+    auto sim = bottomedOutSim(); // the bottom out parks the yoke near the bottom
     sim->m.springForce = 40000;
     const double startTurns = sim->m.revolutions;
     sim->command(Cmd::GUI_run_request, {1});
@@ -773,13 +775,26 @@ TEST(calibration_measures_the_stroke_and_the_static_force) {
         CHECK(std::abs(readInt24BE(&cal->payload[6]) - (14000 + 40000)) < 1500);
         CHECK(std::abs(readInt24BE(&cal->payload[9]) - 14000) < 1500);
     }
-    CHECK(sim->count(Cmd::ESP_tar_data) == 0);
+    CHECK(sim->count(Cmd::ESP_bottom_out_data) == 0);
     if (g_failures) sim->printLog();
+}
+
+TEST(run_without_an_earlier_bottom_out) {
+    // the calibration measures the stroke: a run needs no bottom out before it
+    Sim sim;
+    sim.run(200);
+    CHECK(sim.count(Cmd::ESP_bottom_out_data) == 0);
+    sim.startRun({{10.0, 2}});
+    CHECK(sim.count(Cmd::ESP_calibration_data) == 1);
+    CHECK(sim.count(Cmd::ESP_run_denied) == 0);
+    CHECK(sim.count(Cmd::ESP_run_starting) == 1);
+    CHECK(sim.sm.state() == State::Operating);
+    if (g_failures) sim.printLog();
 }
 
 TEST(calibration_from_anywhere_in_the_stroke) {
     for (double start : {0.0, 0.2, 0.7}) {
-        auto sim = tarredSim();
+        auto sim = bottomedOutSim();
         sim->m.revolutions = std::floor(sim->m.revolutions) + start;
         sim->run(100); // the yoke "stands" there (it jumped: the sensor filter has to settle)
         sim->command(Cmd::GUI_run_request, {1});
@@ -797,7 +812,7 @@ TEST(calibration_from_anywhere_in_the_stroke) {
 }
 
 TEST(calibration_that_never_finds_the_stroke) {
-    auto sim = tarredSim();
+    auto sim = bottomedOutSim();
     sim->m.cyclesPerSecondPerHz = 0; // motor turns, yoke doesn't move
     sim->command(Cmd::GUI_run_request, {1});
     sim->command(Cmd::GUI_calibrate);
@@ -808,7 +823,7 @@ TEST(calibration_that_never_finds_the_stroke) {
 }
 
 TEST(abort_while_the_run_bottoms_out) {
-    auto sim = tarredSim();
+    auto sim = bottomedOutSim();
     sim->startRun({{10.0, 2}});
     CHECK(sim->runUntil([&] { return sim->count(Cmd::ESP_sequence_separator) == 1; }, 60000));
     sim->run(100);
@@ -820,7 +835,7 @@ TEST(abort_while_the_run_bottoms_out) {
 }
 
 TEST(single_spikes_dont_trip_the_failsafe) {
-    auto sim = tarredSim();
+    auto sim = bottomedOutSim();
     int n = 0;
     sim->sampleHook = [&](SensorSample& s) {
         n++;
@@ -837,7 +852,7 @@ TEST(single_spikes_dont_trip_the_failsafe) {
 }
 
 TEST(sustained_overload_trips_the_failsafe) {
-    auto sim = tarredSim();
+    auto sim = bottomedOutSim();
     sim->startRun({{10.0, 20}});
     sim->run(3000);
     int burst = 0;
@@ -863,12 +878,12 @@ static std::vector<uint8_t> failsafeWindow(int32_t minCounts, int32_t maxCounts)
     return std::vector<uint8_t>(b, b + 6);
 }
 
-TEST(failsafe_window_ignores_the_tar) {
-    // a TAR with the shock mounted: the "empty load" is really the shock's force
+TEST(failsafe_window_applies_during_the_bottom_out) {
+    // the motor turns during a bottom out: the force failsafe watches the raw reading
     Sim sim;
     sim.m.emptyLoad = 500000;
     sim.command(Cmd::GUI_set_failsafe, failsafeWindow(-100000, 400000));
-    sim.command(Cmd::GUI_TAR_request);
+    sim.command(Cmd::GUI_bottom_out);
     sim.run(100);
     // the window still applies to the raw reading: 500000 is outside it
     CHECK(sim.sm.state() == State::Panic);
@@ -877,7 +892,7 @@ TEST(failsafe_window_ignores_the_tar) {
 }
 
 TEST(failsafe_window_set_and_refused) {
-    auto sim = tarredSim();
+    auto sim = bottomedOutSim();
     sim->command(Cmd::GUI_set_failsafe, failsafeWindow(-20000, 20000));
     CHECK(sim->anyText(Cmd::ESP_debug, "Failsafe: force -20000 to 20000 counts"));
     sim->command(Cmd::GUI_set_failsafe, failsafeWindow(5, 5));
@@ -892,7 +907,7 @@ TEST(failsafe_window_set_and_refused) {
 }
 
 TEST(sensor_stall_stops_the_run) {
-    auto sim = tarredSim();
+    auto sim = bottomedOutSim();
     sim->startRun({{10.0, 20}});
     sim->run(2000);
     sim->sensorsOn = false;
@@ -903,7 +918,7 @@ TEST(sensor_stall_stops_the_run) {
 }
 
 TEST(drive_error_stops_the_run) {
-    auto sim = tarredSim();
+    auto sim = bottomedOutSim();
     sim->startRun({{10.0, 20}, {20.0, 5}});
     sim->run(2000);
     // an error answer arriving while counting
@@ -920,7 +935,7 @@ TEST(drive_error_stops_the_run) {
 }
 
 TEST(drive_refusing_the_start_is_reported) {
-    auto sim = tarredSim();
+    auto sim = bottomedOutSim();
     sim->m.exceptionsToSend = 0;
     sim->command(Cmd::GUI_run_request, {1});
     sim->command(Cmd::GUI_calibrate);
@@ -934,7 +949,7 @@ TEST(drive_refusing_the_start_is_reported) {
 }
 
 TEST(drive_that_never_answers_is_assumed_at_speed) {
-    auto sim = tarredSim();
+    auto sim = bottomedOutSim();
     sim->m.answerQueries = false;
     sim->startRun({{10.0, 3}});
     CHECK(sim->runUntilState(State::Idle, 60000));
@@ -943,7 +958,7 @@ TEST(drive_that_never_answers_is_assumed_at_speed) {
 }
 
 TEST(counting_starts_when_the_yoke_is_really_at_speed) {
-    auto sim = tarredSim();
+    auto sim = bottomedOutSim();
     sim->m.answerQueries = false;  // the drive says nothing: only the position can tell
     sim->m.rampHzPerS = 6;         // 6.7 s to 40 Hz: far longer than the old 3 s guess
     sim->startRun({{40.0, 3}});
@@ -963,7 +978,7 @@ TEST(counting_starts_when_the_yoke_is_really_at_speed) {
 }
 
 TEST(every_step_of_a_sweep_starts_at_its_speed) {
-    auto sim = tarredSim();
+    auto sim = bottomedOutSim();
     sim->m.answerQueries = false;
     sim->m.rampHzPerS = 15;
     sim->startRun({{5.0, 2}, {20.0, 3}, {50.0, 3}, {35.0, 3}});
@@ -994,7 +1009,7 @@ TEST(every_step_of_a_sweep_starts_at_its_speed) {
 
 TEST(slow_steps_work_when_the_yoke_runs_a_few_percent_fast) {
     // on the machine the yoke does 50 mm/s in a 4.54 s cycle instead of 4.705 s (3.5 % fast)
-    auto sim = tarredSim();
+    auto sim = bottomedOutSim();
     sim->m.cyclesPerSecondPerHz = 0.1 * 1.037;
     sim->startRun({{2.12, 2}, {4.25, 2}});
     CHECK(sim->runUntilState(State::Idle, 120000));
@@ -1003,7 +1018,7 @@ TEST(slow_steps_work_when_the_yoke_runs_a_few_percent_fast) {
 }
 
 TEST(yoke_that_never_settles_is_a_fault) {
-    auto sim = tarredSim();
+    auto sim = bottomedOutSim();
     sim->m.rampHzPerS = 0.2; // the drive crawls towards 40 Hz: the speed never stops changing
     sim->startRun({{40.0, 3}});
     CHECK(sim->runUntilState(State::Panic, Config::SPEEDUP_TIMEOUT_MS + 5000));
@@ -1025,7 +1040,7 @@ TEST(run_requests_that_are_refused) {
     CHECK(sim.count(Cmd::ESP_run_denied) == 4);
     CHECK(sim.sm.state() == State::Idle);
 
-    // the stroke isn't known yet (no TAR, no calibration)
+    // the stroke isn't known yet (no bottom out, no calibration)
     sim.command(Cmd::GUI_run_request, {1});
     CHECK(sim.sm.state() == State::Armed);
     sim.command(Cmd::GUI_send_sequence, guiStep(0, 5, 10.0));
@@ -1055,11 +1070,11 @@ TEST(armed_without_start_times_out) {
 TEST(busy_machine_refuses_without_stopping) {
     Sim sim;
     sim.run(100);
-    sim.command(Cmd::GUI_TAR_request);
+    sim.command(Cmd::GUI_bottom_out);
     sim.run(2000);
     sim.command(Cmd::GUI_run_request, {1});
     CHECK(sim.count(Cmd::ESP_run_denied) == 1);
-    CHECK(sim.sm.state() == State::Tar);
+    CHECK(sim.sm.state() == State::BottomOut);
     sim.command(Cmd::GUI_set_rpm, guiStep(0, 1, 30.0) /* not a valid frame size anyway */);
     CHECK(sim.anyText(Cmd::ESP_error, "Drive frame refused"));
     CHECK(sim.runUntilState(State::Idle, 60000));
@@ -1067,7 +1082,7 @@ TEST(busy_machine_refuses_without_stopping) {
 }
 
 TEST(abort_stops_everything) {
-    auto sim = tarredSim();
+    auto sim = bottomedOutSim();
     sim->startRun({{10.0, 20}});
     sim->run(3000);
     CHECK(sim->m.running);
@@ -1093,7 +1108,7 @@ static double hzWhenTheStopIsSent(Sim& sim) {
 }
 
 TEST(run_end_slows_down_before_the_bottom_out) {
-    auto sim = tarredSim();
+    auto sim = bottomedOutSim();
     sim->startRun({{40.0, 3}}); // 4 turns of the crank per second
     CHECK(sim->runUntil([&] { return sim->count(Cmd::ESP_sequence_separator) == 1; }, 60000));
     const double hz = hzWhenTheStopIsSent(*sim);
@@ -1111,7 +1126,7 @@ TEST(run_end_slows_down_before_the_bottom_out) {
 }
 
 TEST(bottom_out_waits_for_the_drive_to_really_slow_down) {
-    auto sim = tarredSim();
+    auto sim = bottomedOutSim();
     sim->m.rampHzPerS = 4; // a slow ramp: 20 Hz to 2 Hz takes 4.5 s, longer than the old 3 s assumption
     sim->startRun({{20.0, 3}});
     CHECK(sim->runUntil([&] { return sim->count(Cmd::ESP_sequence_separator) == 1; }, 90000));
@@ -1123,7 +1138,7 @@ TEST(bottom_out_waits_for_the_drive_to_really_slow_down) {
 }
 
 TEST(bottom_out_that_never_slows_down_is_a_fault) {
-    auto sim = tarredSim();
+    auto sim = bottomedOutSim();
     sim->startRun({{10.0, 2}});
     CHECK(sim->runUntil([&] { return sim->count(Cmd::ESP_sequence_separator) == 1; }, 60000));
     sim->run(100);
@@ -1139,7 +1154,7 @@ TEST(bottom_out_only) {
     sim.command(Cmd::GUI_bottom_out);
     CHECK(sim.runUntilState(State::Idle, 60000));
     CHECK(sim.anyText(Cmd::ESP_message, "Bottom out done"));
-    CHECK(sim.count(Cmd::ESP_tar_data) == 1);
+    CHECK(sim.count(Cmd::ESP_bottom_out_data) == 1);
     CHECK(sim.count(Cmd::ESP_emergency) == 0);
     const double turn = std::fmod(sim.m.revolutions, 1.0);
     CHECK(turn > 0.25 && turn < 0.75);
@@ -1176,7 +1191,7 @@ TEST(live_data_every_heartbeat_with_zeros_when_unknown) {
         CHECK(v[4] == 0);
     }
     // during a motion state too
-    sim.command(Cmd::GUI_TAR_request);
+    sim.command(Cmd::GUI_bottom_out);
     const int before = sim.count(Cmd::ESP_live_data);
     sim.run(1000);
     CHECK(sim.count(Cmd::ESP_live_data) - before >= 4);
@@ -1194,8 +1209,8 @@ TEST(live_data_carries_the_temperature) {
     CHECK(e != nullptr && liveValues(*e)[4] == 0);
 }
 
-TEST(live_data_carries_the_stroke_after_a_tar) {
-    auto sim = tarredSim();
+TEST(live_data_carries_the_stroke_after_a_bottom_out) {
+    auto sim = bottomedOutSim();
     sim->run(400);
     const GuiEvent* e = sim->last(Cmd::ESP_live_data);
     CHECK(e != nullptr);
@@ -1215,7 +1230,7 @@ TEST(drive_keep_alive_only_when_the_link_is_quiet) {
     CHECK(std::abs(sim.m.queries - first - 10) <= 1);
     for (const auto& f : sim.m.framesReceived) CHECK(f[1] != 0x08); // the drive refuses 08H
     // while speeding up, the speed queries are enough: no extra keep-alive
-    auto sim2 = tarredSim();
+    auto sim2 = bottomedOutSim();
     sim2->startRun({{10.0, 3}});
     const int before = sim2->m.queries;
     // speeding up (0 to 10 Hz takes 0.5 s in the sim): a query every 200 ms
@@ -1237,7 +1252,7 @@ TEST(drive_setup_on_connect) {
 }
 
 TEST(estop_during_a_run_and_the_reset_button) {
-    auto sim = tarredSim();
+    auto sim = bottomedOutSim();
     sim->startRun({{10.0, 20}});
     sim->run(2000);
     CHECK(sim->m.running);
@@ -1276,7 +1291,7 @@ TEST(estop_during_a_run_and_the_reset_button) {
 }
 
 TEST(software_panic_needs_the_gui_and_a_closed_circuit) {
-    auto sim = tarredSim();
+    auto sim = bottomedOutSim();
     sim->startRun({{10.0, 20}});
     sim->run(2000);
     sim->sensorsOn = false; // sensor stall
@@ -1310,14 +1325,14 @@ TEST(boot_with_the_circuit_open) {
     sim.run(50);
     CHECK(sim.sm.state() == State::Panic);
     CHECK(!sim.m.running);
-    sim.command(Cmd::GUI_TAR_request);
+    sim.command(Cmd::GUI_bottom_out);
     CHECK(sim.sm.state() == State::Panic);
-    CHECK(sim.count(Cmd::ESP_run_denied) == 1); // the GUI leaves its Tar state
+    CHECK(sim.count(Cmd::ESP_run_denied) == 1); // the GUI leaves its BottomOut state
     sim.safetyReady = true;
     sim.run(Config::SAFETY_CLEAR_MS + 20);
     CHECK(sim.sm.state() == State::Idle);
-    sim.command(Cmd::GUI_TAR_request);
-    CHECK(sim.sm.state() == State::Tar);
+    sim.command(Cmd::GUI_bottom_out);
+    CHECK(sim.sm.state() == State::BottomOut);
 }
 
 TEST(reboot_turns_the_drive_timeout_off) {
@@ -1331,7 +1346,7 @@ TEST(reboot_turns_the_drive_timeout_off) {
 // --- GUI heartbeat ---------------------------------------------------------------
 
 TEST(gui_pings_keep_the_run_going) {
-    auto sim = tarredSim();
+    auto sim = bottomedOutSim();
     sim->startRun({{10.0, 40}});
     sim->run(5000); // many times GUI_TIMEOUT_MS, with only the pings from the GUI
     CHECK(sim->sm.state() == State::Operating);
@@ -1341,7 +1356,7 @@ TEST(gui_pings_keep_the_run_going) {
 }
 
 TEST(silent_gui_stops_the_run) {
-    auto sim = tarredSim();
+    auto sim = bottomedOutSim();
     sim->startRun({{10.0, 40}});
     sim->run(2000);
     CHECK(sim->m.running);
@@ -1367,7 +1382,7 @@ TEST(silent_gui_stops_the_run) {
 }
 
 TEST(silent_gui_in_every_state) {
-    // Armed, Calibration and Tar are stopped too, not only the run.
+    // Armed, Calibration and BottomOut are stopped too, not only the run.
     {
         Sim sim;
         sim.command(Cmd::GUI_run_request, {1});
@@ -1379,9 +1394,9 @@ TEST(silent_gui_in_every_state) {
     }
     {
         Sim sim;
-        sim.command(Cmd::GUI_TAR_request);
+        sim.command(Cmd::GUI_bottom_out);
         sim.run(2000);
-        CHECK(sim.sm.state() == State::Tar);
+        CHECK(sim.sm.state() == State::BottomOut);
         CHECK(sim.m.running);
         sim.guiAlive = false;
         sim.run(Config::GUI_TIMEOUT_MS + Sim::GUI_PING_MS + 20);
@@ -1403,7 +1418,7 @@ TEST(silent_gui_in_every_state) {
 }
 
 TEST(silent_gui_leaves_a_panic_alone) {
-    auto sim = tarredSim();
+    auto sim = bottomedOutSim();
     sim->startRun({{10.0, 40}});
     sim->run(2000);
     sim->sensorsOn = false; // sensor stall

@@ -33,17 +33,13 @@ const char* stateName(State state) {
         case State::Armed:       return "armed";
         case State::Calibration: return "calibrating";
         case State::Operating:   return "running";
-        case State::Tar:         return "TAR";
+        case State::BottomOut:   return "bottoming out";
     }
     return "unknown";
 }
 
 bool atRail(int32_t value) {
     return value >= INT24_MAX - ADC_RAIL_MARGIN || value <= INT24_MIN + ADC_RAIL_MARGIN;
-}
-
-long newtons(int64_t counts) {
-    return (long)((float)counts * FORCE_NEWTON_PER_COUNT);
 }
 
 } // namespace
@@ -113,11 +109,8 @@ void StateMachine::handleCommand(const Command& command, uint32_t nowMs) {
         case Cmd::GUI_run_start:
             onRunStart(nowMs);
             break;
-        case Cmd::GUI_TAR_request:
-            onTarRequest(/*measureEmptyLoad=*/true, nowMs);
-            break;
         case Cmd::GUI_bottom_out:
-            onTarRequest(/*measureEmptyLoad=*/false, nowMs);
+            onBottomOutRequest(nowMs);
             break;
         case Cmd::GUI_set_rpm:
             onDebugDriveFrame(command);
@@ -154,8 +147,8 @@ void StateMachine::onSample(const SensorSample& sample, uint32_t nowMs) {
         case State::Operating:
             updateOperating(sample, nowMs);
             break;
-        case State::Tar:
-            updateTar(nowMs);
+        case State::BottomOut:
+            updateBottomOutState(nowMs);
             break;
         default:
             break;
@@ -272,7 +265,7 @@ void StateMachine::onRunStart(uint32_t nowMs) {
         return;
     }
     if (!strokeKnown_) {
-        denyRun("Run refused: the stroke isn't known (calibrate or TAR first)");
+        denyRun("Run refused: the stroke isn't known");
         return;
     }
     if (!sensorAlive(nowMs)) {
@@ -282,35 +275,28 @@ void StateMachine::onRunStart(uint32_t nowMs) {
     startRun(nowMs);
 }
 
-// A refused TAR is answered with ESP_run_denied too: the GUI waits in its Tar
-// state for either that or the ESP_tar_data at the end of the TAR.
-void StateMachine::onTarRequest(bool measureEmptyLoad, uint32_t nowMs) {
-    const char* what = measureEmptyLoad ? "TAR" : "Bottom out";
+// GUI_bottom_out: find the stroke, then park the yoke at the bottom. The force is
+// only read for the force failsafe (the load cell's tare is the GUI's business). A
+// refused request is answered with ESP_run_denied too: the GUI waits in its
+// BottomOut state for either that or the ESP_bottom_out_data at the end.
+void StateMachine::onBottomOutRequest(uint32_t nowMs) {
     if (state_ != State::Idle) {
-        report(Cmd::ESP_error, "%s refused: the machine is %s", what, stateName(state_));
+        report(Cmd::ESP_error, "Bottom out refused: the machine is %s", stateName(state_));
         gui_->send(Cmd::ESP_run_denied);
         return;
     }
-    if (refuseIfSafetyOpen(what)) {
+    if (refuseIfSafetyOpen("Bottom out")) {
         gui_->send(Cmd::ESP_run_denied);
         return;
     }
     if (!sensorAlive(nowMs)) {
-        report(Cmd::ESP_error, "%s refused: no data from the sensors", what);
+        report(Cmd::ESP_error, "Bottom out refused: no data from the sensors");
         gui_->send(Cmd::ESP_run_denied);
         return;
     }
-    stopMotor(); // nothing turns while the empty load is measured
-    enterMotionState(State::Tar, nowMs);
-    tarMeasuresEmptyLoad_ = measureEmptyLoad;
-    if (measureEmptyLoad) {
-        report(Cmd::ESP_message, "TAR: measuring the empty load (the bench must be empty)");
-        restForce_.start(nowMs, TAR_SETTLE_MS, TAR_EMPTY_LOAD_SAMPLES);
-        tarPhase_ = TarPhase::EmptyLoad;
-    } else {
-        report(Cmd::ESP_message, "Bottom out: looking for the stroke");
-        startTarMotion(nowMs);
-    }
+    enterMotionState(State::BottomOut, nowMs);
+    report(Cmd::ESP_message, "Bottom out: looking for the stroke");
+    startStrokeSearchMotion(nowMs);
 }
 
 void StateMachine::onDebugDriveFrame(const Command& command) {
@@ -370,7 +356,7 @@ bool StateMachine::safetyChecksPass() {
         return false;
     }
     if (FORCE_FAILSAFE_ENABLED) {
-        // raw reading, not relative to the TAR (see DEFAULT_FORCE_LIMIT_COUNTS)
+        // raw reading, not relative to the GUI's tare (see DEFAULT_FORCE_LIMIT_COUNTS)
         const bool over = force_ > forceMax_ || force_ < forceMin_;
         if (overloadInARow_.update(over, SAFETY_CONSECUTIVE_SAMPLES)) {
             enterPanic(FaultReason::ForceFailsafe, "force %ld counts, window %ld to %ld",
@@ -515,20 +501,9 @@ void StateMachine::updateOperating(const SensorSample& sample, uint32_t nowMs) {
     }
 }
 
-void StateMachine::updateTar(uint32_t nowMs) {
-    switch (tarPhase_) {
-        case TarPhase::EmptyLoad:
-            if (!restForce_.update(force_, nowMs)) {
-                return;
-            }
-            emptyLoad_ = restForce_.value();
-            emptyLoadKnown_ = true;
-            report(Cmd::ESP_message, "TAR: empty load %ld counts (~%ld N), looking for the stroke",
-                   (long)emptyLoad_, newtons(emptyLoad_));
-            startTarMotion(nowMs);
-            return;
-
-        case TarPhase::FindStroke:
+void StateMachine::updateBottomOutState(uint32_t nowMs) {
+    switch (bottomOutRequestPhase_) {
+        case BottomOutRequestPhase::FindStroke:
             strokeFinder_.update(position_, nowMs);
             switch (strokeFinder_.result(nowMs)) {
                 case StrokeFinder::Result::Searching:
@@ -541,16 +516,16 @@ void StateMachine::updateTar(uint32_t nowMs) {
                     break;
             }
             setStroke(strokeFinder_.min(), strokeFinder_.max());
-            report(Cmd::ESP_debug, "TAR: stroke %ld to %ld, going to the bottom", (long)strokeMin_,
+            report(Cmd::ESP_debug, "Bottom out: stroke %ld to %ld, going to the bottom", (long)strokeMin_,
                    (long)strokeMax_);
             if (startBottomOut(nowMs)) {
-                tarPhase_ = TarPhase::BottomOut;
+                bottomOutRequestPhase_ = BottomOutRequestPhase::Park;
             }
             return;
 
-        case TarPhase::BottomOut:
+        case BottomOutRequestPhase::Park:
             if (updateBottomOut(nowMs) == Progress::Done) {
-                finishTar();
+                finishBottomOutRequest();
             }
             return;
     }
@@ -648,29 +623,23 @@ void StateMachine::finishCalibration(uint32_t nowMs) {
 }
 
 // =============================================================================
-// TAR
+// Bottom out request
 // =============================================================================
 
-bool StateMachine::startTarMotion(uint32_t nowMs) {
-    if (!startMotor(TAR_CENTIHZ)) {
+bool StateMachine::startStrokeSearchMotion(uint32_t nowMs) {
+    if (!startMotor(BOTTOM_OUT_SEARCH_CENTIHZ)) {
         return false;
     }
     startStrokeSearch(nowMs);
-    tarPhase_ = TarPhase::FindStroke;
+    bottomOutRequestPhase_ = BottomOutRequestPhase::FindStroke;
     return true;
 }
 
-// The report says where the yoke really stopped, to tune TAR_STOP_PERMILLE.
-void StateMachine::finishTar() {
-    const double stopSentPercent = TAR_STOP_PERMILLE / 10.0;
-    if (tarMeasuresEmptyLoad_) {
-        report(Cmd::ESP_message, "TAR done: empty load %ld counts, stopped at %.1f%% of the stroke "
-               "(stop sent at %.1f%%, 100%% = bottom)", (long)emptyLoad_, bottomPercent(), stopSentPercent);
-    } else {
-        report(Cmd::ESP_message, "Bottom out done: stopped at %.1f%% of the stroke "
-               "(stop sent at %.1f%%, 100%% = bottom)", bottomPercent(), stopSentPercent);
-    }
-    sendTarData(tarMeasuresEmptyLoad_ ? emptyLoad_ : forceAverage_.value());
+// The report says where the yoke really stopped, to tune BOTTOM_OUT_STOP_PERMILLE.
+void StateMachine::finishBottomOutRequest() {
+    report(Cmd::ESP_message, "Bottom out done: stopped at %.1f%% of the stroke "
+           "(stop sent at %.1f%%, 100%% = bottom)", bottomPercent(), BOTTOM_OUT_STOP_PERMILLE / 10.0);
+    sendBottomOutData();
     goIdle();
 }
 
@@ -681,7 +650,7 @@ void StateMachine::finishTar() {
 // Parks the yoke at the bottom. First the motor slows to BOTTOM_OUT_CENTIHZ
 // (from whatever it turns at: after a fast run that takes a while) and the drive
 // has to REPORT that speed. Only then is the stop point armed: the stop is sent
-// when the yoke passes TAR_STOP_PERMILLE on its way down, and the motor still
+// when the yoke passes BOTTOM_OUT_STOP_PERMILLE on its way down, and the motor still
 // turns a little while it decelerates, the less the slower it was turning. The
 // stroke must be known and the motor running.
 bool StateMachine::startBottomOut(uint32_t nowMs) {
@@ -722,7 +691,7 @@ StateMachine::Progress StateMachine::updateBottomOut(uint32_t nowMs) {
             }
             report(Cmd::ESP_debug, "Bottom out: at %u.%02u Hz, looking for the stop point",
                    (unsigned)(BOTTOM_OUT_CENTIHZ / 100), (unsigned)(BOTTOM_OUT_CENTIHZ % 100));
-            approach_.start(strokeMin_, strokeMax_, BOTTOM_AT_HIGH_POSITION, TAR_STOP_PERMILLE);
+            approach_.start(strokeMin_, strokeMax_, BOTTOM_AT_HIGH_POSITION, BOTTOM_OUT_STOP_PERMILLE);
             startPhaseClock(nowMs);
             bottomOutPhase_ = BottomOutPhase::Seek;
             return Progress::Busy;
@@ -735,7 +704,7 @@ StateMachine::Progress StateMachine::updateBottomOut(uint32_t nowMs) {
                 bottomOutPhase_ = BottomOutPhase::Stopping;
                 return Progress::Busy;
             }
-            if (nowMs - phaseStartMs_ >= TAR_SEEK_TIMEOUT_MS) {
+            if (nowMs - phaseStartMs_ >= BOTTOM_OUT_SEEK_TIMEOUT_MS) {
                 enterPanic(FaultReason::CycleTimeout, "never reached the bottom out stop point");
                 return Progress::Failed;
             }
@@ -756,7 +725,7 @@ StateMachine::Progress StateMachine::updateBottomOut(uint32_t nowMs) {
             return Progress::Busy;
 
         case BottomOutPhase::Settle:
-            return nowMs - phaseStartMs_ >= TAR_STOPPED_SETTLE_MS ? Progress::Done : Progress::Busy;
+            return nowMs - phaseStartMs_ >= BOTTOM_OUT_STOPPED_SETTLE_MS ? Progress::Done : Progress::Busy;
     }
     return Progress::Busy;
 }
@@ -965,18 +934,17 @@ void StateMachine::sendCalibrationData() {
     gui_->send(Cmd::ESP_calibration_data, payload, sizeof(payload));
 }
 
-// ESP_tar_data: [stroke min][stroke max][force], 24-bit raw counts.
-void StateMachine::sendTarData(int32_t force) {
-    uint8_t payload[9];
+// ESP_bottom_out_data: [stroke min][stroke max], 24-bit raw counts.
+void StateMachine::sendBottomOutData() {
+    uint8_t payload[6];
     writeInt24BE(strokeMin_, payload);
     writeInt24BE(strokeMax_, payload + 3);
-    writeInt24BE(clampInt24(force), payload + 6);
-    gui_->send(Cmd::ESP_tar_data, payload, sizeof(payload));
+    gui_->send(Cmd::ESP_bottom_out_data, payload, sizeof(payload));
 }
 
 // ESP_live_data: [position][stroke min][stroke max][force][temperature],
 // 24-bit: raw counts, temperature in 0.01 degC. Zeros for what isn't known:
-// no stroke before a TAR or a calibration, no sensor values while the ADC
+// no stroke before a bottom out or a calibration, no sensor values while the ADC
 // isn't delivering, no valid temperature read for a second.
 void StateMachine::sendLiveData(uint32_t nowMs) {
     const bool sensors = sensorAlive(nowMs);
@@ -997,7 +965,7 @@ void StateMachine::report(uint8_t flag, const char* fmt, ...) {
 }
 
 bool StateMachine::inMotionState() const {
-    return state_ == State::Calibration || state_ == State::Operating || state_ == State::Tar;
+    return state_ == State::Calibration || state_ == State::Operating || state_ == State::BottomOut;
 }
 
 bool StateMachine::sensorAlive(uint32_t nowMs) const {
