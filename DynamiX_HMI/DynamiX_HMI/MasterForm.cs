@@ -33,8 +33,8 @@ namespace DynamiX_HMI
         private bool machineConnected; // TODO: move this to machineController like the live graph flag
 
         // Heartbeat, both ways, from one timer on the UI thread (so a frozen GUI stops pinging):
-        //  - GUI -> ESP: GUI_heartbeat every HeartbeatPeriodMs. The ESP stops the motor after 300 ms of
-        //    silence (GUI_TIMEOUT_MS in config.h): a late tick is a stopped run.
+        //  - GUI -> ESP: GUI_heartbeat every HeartbeatPeriodMs. The ESP stops the motor after 1000 ms of
+        //    silence (GUI_TIMEOUT_MS in config.h): five missed pings in a row stop the run.
         //  - ESP -> GUI: the ESP sends live data every 200 ms, in every state. Nothing from it for
         //    EspTimeoutMs and the port is closed and the machine goes to Disconnected.
         private const int HeartbeatPeriodMs = 200;

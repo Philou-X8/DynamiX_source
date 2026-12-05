@@ -88,7 +88,7 @@ namespace DynamiX_HMI.Serial
         GUI_send_sequence = 42, // payload: 1 byte for sequence order, 1 byte number of cycle, followed by encoded drive command
         GUI_force_reboot = 43,
         GUI_set_failsafe = 44, // send the forcefailsafe limit
-        GUI_heartbeat = 45, // ping every 200 ms; the ESP stops the motor after 300 ms of silence
+        GUI_heartbeat = 45, // ping every 200 ms; the ESP stops the motor after 1000 ms of silence
         GUI_rearm = 46, // Rearm button: the ESP resets the drive's fault and, if the safety circuit is closed, leaves the safety stop (ESP_emergency_clear)
 
         // optionnal category
