@@ -10,7 +10,7 @@ namespace DynamiX_HMI.Serial
 {
     public class SerialController
     {
-        private SerialPort sPort;
+        private DynoPort sPort;
         private SerialDecoder serialDecoder;
 
         private string port;
@@ -18,6 +18,10 @@ namespace DynamiX_HMI.Serial
 
         private Action<List<DataPointRaw>>? guiPointsHandle;
         private Action<CommandPacket>? guiCommandHandle;
+
+        // Environment.TickCount64 of the last complete frame (data or command) from the ESP. Written by the
+        // serial thread, read by the UI thread's heartbeat timer.
+        private long lastHeardMs;
 
         private Action<string>? guiDelegate; // old
         private Action<List<int>>? guiDelegateList; // old
@@ -27,7 +31,7 @@ namespace DynamiX_HMI.Serial
             port = "COM4";
             baud = 115200;
 
-            sPort = new SerialPort(port, baud);
+            sPort = new DynoPort(port, baud);
             sPort.WriteTimeout = 500;
             sPort.ReadTimeout = 500;
             //sPort.DataReceived += SerialDataHandle;
@@ -40,6 +44,17 @@ namespace DynamiX_HMI.Serial
         public bool IsConnected()
         {
             return sPort.IsOpen;
+        }
+
+        /// <summary>
+        /// Milliseconds since the last complete frame came from the ESP (it sends live data every
+        /// 200 ms, in every state). Counts from the moment the port was opened until the first one.
+        /// </summary>
+        public long SilenceMs => Environment.TickCount64 - Interlocked.Read(ref lastHeardMs);
+
+        private void MarkHeard()
+        {
+            Interlocked.Exchange(ref lastHeardMs, Environment.TickCount64);
         }
 
         public bool TryGetName(out string name)
@@ -60,7 +75,7 @@ namespace DynamiX_HMI.Serial
 
             try
             {
-                if (!SerialPort.GetPortNames().ToList().Contains(a_port))
+                if (!DynoPort.PortExists(a_port))
                 {
                     // TODO: Check emp
 
@@ -80,6 +95,7 @@ namespace DynamiX_HMI.Serial
                 if (sPort.IsOpen)
                 {
                     sPort.ReadExisting(); // flush buffer
+                    MarkHeard();
                 }
                 //CallGuiHandle(new CommandPacket(CommandFlags.GUI_check_connection, ""));
                 //SendGuiCommand(new CommandPacket(CommandFlags.GUI_check_connection, ""));
@@ -88,6 +104,11 @@ namespace DynamiX_HMI.Serial
             catch (UnauthorizedAccessException ex)
             {
                 msg = "Access denied";
+                ret = false;
+            }
+            catch (SimulatorUnavailableException ex)
+            {
+                msg = ex.Message;
                 ret = false;
             }
             catch (Exception ex)
@@ -141,7 +162,7 @@ namespace DynamiX_HMI.Serial
                 {
                     sPort.Close();
                 }
-                if( ! SerialPort.GetPortNames().ToList().Contains(port) )
+                if( ! DynoPort.PortExists(port) )
                 {
                     return "port '" + port + "' not available";
                 }
@@ -263,7 +284,7 @@ namespace DynamiX_HMI.Serial
                 catch { }
             }
         }
-        public void HandleSerialData(object sender, SerialDataReceivedEventArgs e)
+        public void HandleSerialData(object? sender, EventArgs e)
         {
             if(!sPort.IsOpen)
             {
@@ -287,11 +308,13 @@ namespace DynamiX_HMI.Serial
                 serialDecoder.Decode(arr);
                 if (serialDecoder.TryGetPoints(out List<DataPointRaw> points))
                 {
+                    MarkHeard();
                     CallGuiHandle(points);
                 }
                 // one read can contain several commands, hand them over in order
                 while (serialDecoder.TryGetCommand(out CommandPacket command))
                 {
+                    MarkHeard();
                     CallGuiHandle(command);
                 }
             }

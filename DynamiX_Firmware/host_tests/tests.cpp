@@ -263,20 +263,157 @@ TEST(turn_stroke_finder) {
     CHECK(!small.found());
 }
 
-TEST(end_force_average_is_symmetric_around_the_top) {
-    // force = static + damping (sign of the speed): the damping cancels around the top
-    EndForceAverage a;
-    a.start(100000, 700000, true, 20);
+// One slow cycle of a shock: static force line + damping (follows the speed, different on the two
+// branches) + a bump at each end that the middle of the stroke doesn't have.
+static bool runFit(StaticForceFit& fit, double startTurns, double staticBottom, double slopePerCount, double compDamping,
+                   double rebDamping, double endBump, int* samples = nullptr) {
     bool done = false;
     int i = 0;
-    for (; i < 4000 && !done; i++) {
-        const double turns = 0.75 + i / 2000.0; // from mid-stroke, through the top (1.0)
-        const int32_t damping = (int32_t)(30000 * std::sin(turns * 2 * 3.14159265358979));
-        done = a.update(crank(turns), 50000 + damping);
+    for (; i < 20000 && !done; i++) {
+        const double turns = startTurns + i / 2000.0; // 0 = top, 0.5 = bottom
+        const int32_t pos = crank(turns);
+        const double s = std::sin(turns * 2 * 3.14159265358979); // > 0: going down (rebound)
+        const double damping = s > 0 ? -rebDamping * s : -compDamping * s;
+        const double fromBottom = pos - 100000;
+        double f = staticBottom + slopePerCount * fromBottom + damping;
+        if (fromBottom < 15000 || fromBottom > 585000) f += endBump;
+        done = fit.update(pos, (int32_t)f + ((i * 7919) % 401) - 200);
+    }
+    if (samples) *samples = i;
+    return done;
+}
+
+TEST(static_force_fit_finds_the_line_through_the_middle) {
+    // static: 20000 at the bottom, rising 0.05 counts per position count (50000 at the top); the damping is
+    // different on compression and rebound, but it is symmetric about mid-stroke, so the mean cancels it
+    for (double start : {0.0, 0.2, 0.5, 0.8}) {
+        StaticForceFit fit;
+        fit.start(100000, 700000, false, 20, 10000);
+        int n = 0;
+        CHECK(runFit(fit, start, 20000, 0.05, 6000, 14000, 0, &n));
+        std::printf("    start %.1f turns: %d samples, bottom %ld, top %ld (slope %.4f)\n", start, n,
+                    (long)fit.bottomLine(), (long)fit.topLine(), fit.slope());
+        CHECK(std::abs(fit.bottomLine() - 20000) < 800); // what is left is the uneven damping, over the window
+        CHECK(std::abs(fit.topLine() - 50000) < 800);
+        CHECK(fit.endSamples() > 50 && fit.branchSamples() > 200);
+    }
+}
+
+TEST(static_force_fit_is_not_fooled_by_the_ends) {
+    // a flat middle (no slope at all) with a bump at both ends: the line through the middle stays flat and sits
+    // at the level of the ends' mean, instead of the line between the two end values
+    StaticForceFit fit;
+    fit.start(100000, 700000, false, 20, 10000);
+    CHECK(runFit(fit, 0.3, 30000, 0.0, 6000, 14000, 8000));
+    CHECK(std::abs(fit.slope()) < 0.002);
+    CHECK(std::abs(fit.bottomLine() - fit.topLine()) < 1200);
+}
+
+TEST(static_force_fit_with_the_bottom_at_the_high_position) {
+    StaticForceFit fit;
+    fit.start(100000, 700000, true, 20, 10000);
+    // force rising towards the LOW positions (the bottom is high here): 40000 at 700000 (bottom), 10000 at 100000
+    bool done = false;
+    for (int i = 0; i < 20000 && !done; i++) {
+        const double turns = 0.3 + i / 2000.0;
+        const int32_t pos = crank(turns);
+        done = fit.update(pos, 40000 - (int32_t)(0.05 * (700000 - pos)));
     }
     CHECK(done);
-    CHECK(a.count() > 50);
-    CHECK(std::abs(a.value() - 50000) < 600);
+    CHECK(std::abs(fit.bottomLine() - 40000) < 400);
+    CHECK(std::abs(fit.topLine() - 10000) < 400);
+}
+
+TEST(static_force_fit_waits_for_both_ends_and_both_branches) {
+    StaticForceFit fit;
+    fit.start(100000, 700000, false, 20, 10000);
+    // only the way down, from the top to mid-stroke: not done
+    for (int i = 0; i < 400; i++) CHECK(!fit.update(crank(i / 2000.0), 30000));
+    // a stroke of zero length never completes
+    StaticForceFit none;
+    none.start(5, 5, false, 20, 10000);
+    CHECK(!none.update(5, 1000));
+}
+
+// A yoke whose speed ramps from f0 to f1 (cycles per second), sampled every 2 ms. Returns the time the
+// detector said "at speed" (-1 = never) and the speed then.
+static double runSettle(SpeedSettle& settle, double f0, double f1, double rampCyclesPerS2, double seconds,
+                        double* speedAtDone, double centerShift = 0) {
+    double phase = 0.1, f = f0;
+    for (int i = 0; i < (int)(seconds * 500); i++) {
+        const double dt = 0.002;
+        f = std::fabs(f1 - f) <= rampCyclesPerS2 * dt ? f1 : f + (f1 > f ? 1 : -1) * rampCyclesPerS2 * dt;
+        phase += f * dt;
+        const int32_t pos = crank(phase) + (int32_t)centerShift + ((i * 7919) % 601) - 300;
+        if (settle.update(pos, (uint32_t)(i * 2000))) {
+            *speedAtDone = f;
+            return i * dt;
+        }
+    }
+    *speedAtDone = f;
+    return -1;
+}
+
+TEST(speed_settle_waits_for_the_ramp_to_end) {
+    SpeedSettle settle;
+    settle.start(100000, 700000, 200000, 40, 30, 50, 8, 250); // target: 5 cycles per second
+    double speed = 0;
+    // from 1 to 5 cycles per second at 2 cycles/s per s: the ramp ends at 2 s
+    const double t = runSettle(settle, 1.0, 5.0, 2.0, 10, &speed);
+    std::printf("    settled after %.2f s at %.2f cycles/s (cycle %lu ms)\n", t, speed, (unsigned long)(settle.measuredPeriodUs() / 1000));
+    CHECK(t > 2.0 && t < 3.5);
+    CHECK(speed > 4.75 && speed < 5.25);
+    CHECK(!settle.offTarget());
+}
+
+TEST(speed_settle_is_quick_when_the_speed_does_not_change) {
+    SpeedSettle settle;
+    settle.start(100000, 700000, 500000, 40, 30, 50, 8, 250); // 2 cycles per second, already there
+    double speed = 0;
+    const double t = runSettle(settle, 2.0, 2.0, 1.0, 10, &speed);
+    CHECK(t > 0 && t < 2.1); // one and a half cycles, and half a cycle to the first crossing
+    CHECK(!settle.offTarget());
+}
+
+TEST(speed_settle_accepts_a_steady_speed_that_is_off_target) {
+    SpeedSettle settle;
+    settle.start(100000, 700000, 200000, 40, 30, 50, 8, 250); // wants 5 cycles per second, gets 4.2 (16 % off)
+    double speed = 0;
+    const double t = runSettle(settle, 4.2, 4.2, 1.0, 10, &speed);
+    CHECK(t > 0 && t < 3.5);
+    CHECK(settle.offTarget());
+}
+
+TEST(speed_settle_accepts_the_real_yoke_that_runs_a_little_fast) {
+    // measured on the machine: 50 mm/s asks for a 4.705 s cycle and gets 4.54 s (3.5 % fast)
+    SpeedSettle settle;
+    settle.start(100000, 700000, 4496000, 40, 30, 50, 8, 250, 1000000); // 4.705 s ideal, +0.1 Hz offset
+    double speed = 0;
+    const double t = runSettle(settle, 1.0 / 4.54, 1.0 / 4.54, 1.0, 30, &speed);
+    CHECK(t > 0 && t < 8); // half a cycle to the first crossing and one cycle: no second one
+    CHECK(!settle.offTarget());
+}
+
+TEST(speed_settle_is_not_fooled_by_the_middle_being_off_centre) {
+    // the real middle of the stroke is 8 % of the stroke away from the calibrated one: half cycles are
+    // unequal (a half cycle doubled would be off by several %), the full cycle time is not
+    SpeedSettle settle;
+    settle.start(100000, 700000, 400000, 40, 30, 50, 8, 250); // 2.5 cycles per second
+    double speed = 0;
+    const double t = runSettle(settle, 2.5, 2.5, 1.0, 10, &speed, 48000);
+    CHECK(t > 0 && t < 2.5);
+    const double measured = settle.measuredPeriodUs() / 1000.0;
+    std::printf("    cycle measured %.1f ms (400 ms real)\n", measured);
+    CHECK(measured > 396 && measured < 404);
+    CHECK(!settle.offTarget());
+}
+
+TEST(speed_settle_never_settles_on_a_changing_speed) {
+    SpeedSettle settle;
+    settle.start(100000, 700000, 200000, 40, 30, 50, 8, 250);
+    double speed = 0;
+    const double t = runSettle(settle, 1.0, 5.0, 0.1, 10, &speed); // 0.1 cycle/s per s: 40 s to get there
+    CHECK(t < 0);
 }
 
 TEST(mlx90614_checksum_and_conversion) {
@@ -390,6 +527,12 @@ struct Sim {
     uint32_t sequence = 0;
     bool sensorsOn = true;
     bool safetyReady = true; // the drive's ready relay (pin DRIVE_READY)
+    // The GUI: once it has sent a command it pings every GUI_PING_MS, like the real one.
+    // guiAlive = false is a closed, crashed or frozen GUI.
+    static constexpr uint32_t GUI_PING_MS = 200;
+    bool guiAlive = true;
+    bool guiSeen = false;
+    uint32_t lastGuiMs = 0;
     std::function<void(SensorSample&)> sampleHook;
     // plant revolutions at each sample's run-relative time, to check the sections
     std::vector<std::pair<uint32_t, double>> revolutionsAt;
@@ -409,6 +552,8 @@ struct Sim {
         c.payloadSize = payload.size();
         if (!payload.empty()) std::memcpy(c.payload, payload.data(), payload.size());
         sm.handleCommand(c, nowMs);
+        guiSeen = true;
+        lastGuiMs = nowMs;
     }
 
     void tickOnce() {
@@ -416,6 +561,9 @@ struct Sim {
         m.step(0.002);
         sm.pollDrive();
         sm.onSafetyInput(safetyReady, nowMs);
+        if (guiAlive && guiSeen && nowMs - lastGuiMs >= GUI_PING_MS) {
+            command(Cmd::GUI_heartbeat);
+        }
         if (sensorsOn) {
             SensorSample s{m.position(), m.force(), nowMs * 1000u, ++sequence};
             if (sampleHook) sampleHook(s);
@@ -592,38 +740,38 @@ TEST(run_counts_the_requested_cycles) {
     if (g_failures) sim->printLog();
 }
 
-// ESP_calibration_data: [min][max][bottom force][top force]
-TEST(calibration_measures_the_stroke_and_both_forces) {
+// ESP_calibration_data: [min][max][static force at the bottom][static force at the top]
+TEST(calibration_measures_the_stroke_and_the_static_force) {
     auto sim = tarredSim(); // the TAR parks the yoke near the bottom
     sim->m.springForce = 40000;
     const double startTurns = sim->m.revolutions;
-    const int32_t restForce = sim->m.force(); // what the load cell reads where it stands
     sim->command(Cmd::GUI_run_request, {1});
     sim->command(Cmd::GUI_calibrate);
     CHECK(sim->sm.state() == State::Calibration);
-    sim->run(Config::CALIBRATION_SETTLE_MS);
-    CHECK(!sim->m.running); // nothing moves before the bottom force is in
     bool slowSpeedSeen = false;
-    bool topSpeedSeen = false;
+    bool fitSpeedSeen = false;
     CHECK(sim->runUntil([&] {
         slowSpeedSeen = slowSpeedSeen || sim->m.setHz == Config::CALIBRATION_CENTIHZ / 100.0;
-        topSpeedSeen = topSpeedSeen || sim->m.setHz == Config::CALIBRATION_TOP_CENTIHZ / 100.0;
+        fitSpeedSeen = fitSpeedSeen || sim->m.setHz == Config::CALIBRATION_FIT_CENTIHZ / 100.0;
         return sim->sm.state() != State::Calibration;
-    }, 60000));
+    }, 90000));
     CHECK(sim->sm.state() == State::Armed);
-    CHECK(slowSpeedSeen && topSpeedSeen);
+    CHECK(slowSpeedSeen && fitSpeedSeen);
     CHECK(sim->count(Cmd::ESP_emergency) == 0);
-    // a little over one cycle, then through the top
+    // the stroke at 2 Hz, then one slow cycle for the line
     const double turns = sim->m.revolutions - startTurns;
     std::printf("    calibration: %.2f turns\n", turns);
-    CHECK(turns > 1.4 && turns < 2.2);
+    CHECK(turns > 2.0 && turns < 4.5);
     const GuiEvent* cal = sim->last(Cmd::ESP_calibration_data);
     CHECK(cal != nullptr && cal->payload.size() == 12);
     if (cal) {
+        std::printf("    static force at the bottom %ld, at the top %ld\n", (long)readInt24BE(&cal->payload[6]),
+                    (long)readInt24BE(&cal->payload[9]));
         CHECK(std::abs(readInt24BE(&cal->payload[0]) - 100000) < 1500);
         CHECK(std::abs(readInt24BE(&cal->payload[3]) - 700000) < 1500);
-        CHECK(std::abs(readInt24BE(&cal->payload[6]) - restForce) < 400); // bottom force
-        CHECK(std::abs(readInt24BE(&cal->payload[9]) - 14000) < 1500);    // top: no spring, no damping
+        // the simulated spring: all of it at the bottom, none at the top (the damping cancels out)
+        CHECK(std::abs(readInt24BE(&cal->payload[6]) - (14000 + 40000)) < 1500);
+        CHECK(std::abs(readInt24BE(&cal->payload[9]) - 14000) < 1500);
     }
     CHECK(sim->count(Cmd::ESP_tar_data) == 0);
     if (g_failures) sim->printLog();
@@ -633,15 +781,17 @@ TEST(calibration_from_anywhere_in_the_stroke) {
     for (double start : {0.0, 0.2, 0.7}) {
         auto sim = tarredSim();
         sim->m.revolutions = std::floor(sim->m.revolutions) + start;
+        sim->run(100); // the yoke "stands" there (it jumped: the sensor filter has to settle)
         sim->command(Cmd::GUI_run_request, {1});
         sim->command(Cmd::GUI_calibrate);
-        CHECK(sim->runUntil([&] { return sim->sm.state() != State::Calibration; }, 60000));
+        CHECK(sim->runUntil([&] { return sim->sm.state() != State::Calibration; }, 90000));
         CHECK(sim->sm.state() == State::Armed);
         const GuiEvent* cal = sim->last(Cmd::ESP_calibration_data);
         CHECK(cal != nullptr);
         if (cal) {
             CHECK(std::abs(readInt24BE(&cal->payload[0]) - 100000) < 1500);
             CHECK(std::abs(readInt24BE(&cal->payload[3]) - 700000) < 1500);
+            std::printf("    start %.1f: stroke %ld to %ld\n", start, (long)readInt24BE(&cal->payload[0]), (long)readInt24BE(&cal->payload[3]));
         }
     }
 }
@@ -792,6 +942,75 @@ TEST(drive_that_never_answers_is_assumed_at_speed) {
     CHECK(sim->count(Cmd::ESP_sequence_separator) == 1);
 }
 
+TEST(counting_starts_when_the_yoke_is_really_at_speed) {
+    auto sim = tarredSim();
+    sim->m.answerQueries = false;  // the drive says nothing: only the position can tell
+    sim->m.rampHzPerS = 6;         // 6.7 s to 40 Hz: far longer than the old 3 s guess
+    sim->startRun({{40.0, 3}});
+    double hzAtSpeed = 0;
+    CHECK(sim->runUntil([&] {
+        if (sim->anyText(Cmd::ESP_debug, "at speed, counting")) {
+            hzAtSpeed = sim->m.hz;
+            return true;
+        }
+        return false;
+    }, 30000));
+    std::printf("    counting starts at %.2f Hz (target 40)\n", hzAtSpeed);
+    CHECK(hzAtSpeed > 40 * 0.97);
+    CHECK(sim->runUntilState(State::Idle, 60000));
+    CHECK(sim->count(Cmd::ESP_emergency) == 0);
+    CHECK(sim->count(Cmd::ESP_sequence_separator) == 1);
+}
+
+TEST(every_step_of_a_sweep_starts_at_its_speed) {
+    auto sim = tarredSim();
+    sim->m.answerQueries = false;
+    sim->m.rampHzPerS = 15;
+    sim->startRun({{5.0, 2}, {20.0, 3}, {50.0, 3}, {35.0, 3}});
+    std::vector<double> speeds;
+    size_t seen = 0;
+    CHECK(sim->runUntil([&] {
+        size_t now = 0;
+        for (const GuiEvent& e : g_guiEvents) {
+            if (e.flag == Cmd::ESP_debug && e.text().find("at speed, counting") != std::string::npos) {
+                now++;
+            }
+        }
+        if (now > seen) {
+            seen = now;
+            speeds.push_back(sim->m.hz);
+        }
+        return sim->count(Cmd::ESP_sequence_separator) == 4;
+    }, 120000));
+    const double targets[4] = {5, 20, 50, 35};
+    CHECK(speeds.size() == 4);
+    for (size_t i = 0; i < speeds.size() && i < 4; i++) {
+        std::printf("    step %zu starts at %.2f Hz (target %.0f)\n", i + 1, speeds[i], targets[i]);
+        CHECK(std::fabs(speeds[i] - targets[i]) < 0.03 * targets[i]);
+    }
+    CHECK(sim->runUntilState(State::Idle, 60000));
+    CHECK(sim->count(Cmd::ESP_emergency) == 0);
+}
+
+TEST(slow_steps_work_when_the_yoke_runs_a_few_percent_fast) {
+    // on the machine the yoke does 50 mm/s in a 4.54 s cycle instead of 4.705 s (3.5 % fast)
+    auto sim = tarredSim();
+    sim->m.cyclesPerSecondPerHz = 0.1 * 1.037;
+    sim->startRun({{2.12, 2}, {4.25, 2}});
+    CHECK(sim->runUntilState(State::Idle, 120000));
+    CHECK(sim->count(Cmd::ESP_emergency) == 0);
+    CHECK(sim->count(Cmd::ESP_sequence_separator) == 2);
+}
+
+TEST(yoke_that_never_settles_is_a_fault) {
+    auto sim = tarredSim();
+    sim->m.rampHzPerS = 0.2; // the drive crawls towards 40 Hz: the speed never stops changing
+    sim->startRun({{40.0, 3}});
+    CHECK(sim->runUntilState(State::Panic, Config::SPEEDUP_TIMEOUT_MS + 5000));
+    CHECK(sim->anyText(Cmd::ESP_error, "yoke didn't settle at 40.00 Hz"));
+    CHECK(sim->count(Cmd::ESP_emergency) == 1);
+}
+
 TEST(run_requests_that_are_refused) {
     Sim sim;
     sim.sensorsOn = false;
@@ -856,6 +1075,62 @@ TEST(abort_stops_everything) {
     CHECK(sim->sm.state() == State::Idle);
     CHECK(!sim->m.running);
     CHECK(g_guiEvents.back().kind == GuiEvent::Flush); // the points so far still go out
+}
+
+// The bottom out at the end of a run: the drive first slows to BOTTOM_OUT_CENTIHZ and has to be there
+// (reported by the drive) before the stop point is looked for. The stop must then be sent at that speed,
+// not at the speed of the last step.
+static double hzWhenTheStopIsSent(Sim& sim) {
+    double hz = -1;
+    sim.runUntil([&] {
+        if (!sim.m.running) {
+            hz = sim.m.hz;
+            return true;
+        }
+        return false;
+    }, 90000);
+    return hz;
+}
+
+TEST(run_end_slows_down_before_the_bottom_out) {
+    auto sim = tarredSim();
+    sim->startRun({{40.0, 3}}); // 4 turns of the crank per second
+    CHECK(sim->runUntil([&] { return sim->count(Cmd::ESP_sequence_separator) == 1; }, 60000));
+    const double hz = hzWhenTheStopIsSent(*sim);
+    const double slow = Config::BOTTOM_OUT_CENTIHZ / 100.0;
+    std::printf("    the stop was sent at %.2f Hz (bottom out speed %.2f Hz)\n", hz, slow);
+    CHECK(hz > slow - 0.3 && hz < slow + 0.3);
+    CHECK(sim->anyText(Cmd::ESP_debug, "Bottom out: slowing"));
+    CHECK(sim->anyText(Cmd::ESP_debug, "looking for the stop point"));
+    CHECK(sim->runUntilState(State::Idle, 60000));
+    // run_finished is sent as the end of the last points flush
+    const auto flush = std::find_if(g_guiEvents.rbegin(), g_guiEvents.rend(),
+                                    [](const GuiEvent& e) { return e.kind == GuiEvent::Flush; });
+    CHECK(flush != g_guiEvents.rend() && flush->flag == Cmd::ESP_run_finished);
+    CHECK(sim->count(Cmd::ESP_emergency) == 0);
+}
+
+TEST(bottom_out_waits_for_the_drive_to_really_slow_down) {
+    auto sim = tarredSim();
+    sim->m.rampHzPerS = 4; // a slow ramp: 20 Hz to 2 Hz takes 4.5 s, longer than the old 3 s assumption
+    sim->startRun({{20.0, 3}});
+    CHECK(sim->runUntil([&] { return sim->count(Cmd::ESP_sequence_separator) == 1; }, 90000));
+    const double hz = hzWhenTheStopIsSent(*sim);
+    const double slow = Config::BOTTOM_OUT_CENTIHZ / 100.0;
+    CHECK(hz > slow - 0.3 && hz < slow + 0.3);
+    CHECK(sim->runUntilState(State::Idle, 60000));
+    CHECK(sim->count(Cmd::ESP_emergency) == 0);
+}
+
+TEST(bottom_out_that_never_slows_down_is_a_fault) {
+    auto sim = tarredSim();
+    sim->startRun({{10.0, 2}});
+    CHECK(sim->runUntil([&] { return sim->count(Cmd::ESP_sequence_separator) == 1; }, 60000));
+    sim->run(100);
+    sim->m.rampHzPerS = 0.01; // the drive can't get to 2 Hz (and says so): not within the timeout
+    CHECK(sim->runUntilState(State::Panic, Config::BOTTOM_OUT_TIMEOUT_MS + 5000));
+    CHECK(sim->anyText(Cmd::ESP_error, "didn't slow to"));
+    CHECK(sim->count(Cmd::ESP_emergency) == 1);
 }
 
 TEST(bottom_out_only) {
@@ -1051,6 +1326,124 @@ TEST(reboot_turns_the_drive_timeout_off) {
     CHECK(sim.sm.rebootRequested());
     CHECK(sim.wrote(DRIVE_REG_COMM_TIMEOUT_RAM, 0));
     CHECK(!sim.m.running);
+}
+
+// --- GUI heartbeat ---------------------------------------------------------------
+
+TEST(gui_pings_keep_the_run_going) {
+    auto sim = tarredSim();
+    sim->startRun({{10.0, 40}});
+    sim->run(5000); // many times GUI_TIMEOUT_MS, with only the pings from the GUI
+    CHECK(sim->sm.state() == State::Operating);
+    CHECK(sim->m.running);
+    CHECK(sim->count(Cmd::ESP_not_connected) == 0);
+    CHECK(!sim->anyText(Cmd::ESP_error, "GUI silent"));
+}
+
+TEST(silent_gui_stops_the_run) {
+    auto sim = tarredSim();
+    sim->startRun({{10.0, 40}});
+    sim->run(2000);
+    CHECK(sim->m.running);
+    sim->guiAlive = false; // the GUI froze; its last ping is up to 200 ms old
+    sim->run(50);
+    CHECK(sim->sm.state() == State::Operating); // not yet: GUI_TIMEOUT_MS counts from the last ping
+    sim->run(Config::GUI_TIMEOUT_MS);
+    CHECK(sim->sm.state() == State::Idle);
+    CHECK(!sim->m.running);
+    CHECK(sim->anyText(Cmd::ESP_error, "GUI silent"));
+    CHECK(sim->count(Cmd::ESP_emergency) == 0); // not a panic: nothing needs the reset button
+    CHECK(sim->count(Cmd::ESP_not_connected) == 0); // nobody to tell yet
+    CHECK(!sim->wrote(DRIVE_REG_CONTROL, 0x0007)); // never a fault reset
+
+    // The GUI comes back: its next ping learns the ESP dropped it, and it connects again.
+    sim->guiAlive = true;
+    sim->run(Sim::GUI_PING_MS + 10);
+    CHECK(sim->count(Cmd::ESP_not_connected) == 1);
+    sim->command(Cmd::GUI_check_connection);
+    sim->run(2000);
+    CHECK(sim->count(Cmd::ESP_not_connected) == 1); // linked again, no more answers
+    CHECK(sim->sm.state() == State::Idle);
+}
+
+TEST(silent_gui_in_every_state) {
+    // Armed, Calibration and Tar are stopped too, not only the run.
+    {
+        Sim sim;
+        sim.command(Cmd::GUI_run_request, {1});
+        sim.run(100);
+        CHECK(sim.sm.state() == State::Armed);
+        sim.guiAlive = false;
+        sim.run(Config::GUI_TIMEOUT_MS + Sim::GUI_PING_MS + 20);
+        CHECK(sim.sm.state() == State::Idle);
+    }
+    {
+        Sim sim;
+        sim.command(Cmd::GUI_TAR_request);
+        sim.run(2000);
+        CHECK(sim.sm.state() == State::Tar);
+        CHECK(sim.m.running);
+        sim.guiAlive = false;
+        sim.run(Config::GUI_TIMEOUT_MS + Sim::GUI_PING_MS + 20);
+        CHECK(sim.sm.state() == State::Idle);
+        CHECK(!sim.m.running);
+        CHECK(sim.anyText(Cmd::ESP_error, "GUI silent"));
+    }
+    {
+        Sim sim;
+        sim.command(Cmd::GUI_run_request, {1});
+        sim.command(Cmd::GUI_calibrate);
+        sim.run(2000);
+        CHECK(sim.sm.state() == State::Calibration);
+        sim.guiAlive = false;
+        sim.run(Config::GUI_TIMEOUT_MS + Sim::GUI_PING_MS + 20);
+        CHECK(sim.sm.state() == State::Idle);
+        CHECK(!sim.m.running);
+    }
+}
+
+TEST(silent_gui_leaves_a_panic_alone) {
+    auto sim = tarredSim();
+    sim->startRun({{10.0, 40}});
+    sim->run(2000);
+    sim->sensorsOn = false; // sensor stall
+    sim->run(200);
+    sim->sensorsOn = true;
+    CHECK(sim->sm.state() == State::Panic);
+    sim->guiAlive = false;
+    sim->run(2000);
+    CHECK(sim->sm.state() == State::Panic); // only the GUI or the reset button leaves it
+    CHECK(sim->count(Cmd::ESP_emergency_clear) == 0);
+    sim->guiAlive = true;
+    sim->run(Sim::GUI_PING_MS + 10);
+    CHECK(sim->count(Cmd::ESP_not_connected) == 1);
+    sim->command(Cmd::GUI_check_connection); // the reconnecting GUI acknowledges a software panic
+    CHECK(sim->sm.state() == State::Idle && sim->count(Cmd::ESP_emergency_clear) == 1);
+}
+
+TEST(silent_gui_stops_the_debug_motor) {
+    Sim sim;
+    sim.command(Cmd::GUI_check_connection);
+    sim.run(100);
+    sim.m.running = true; // a motor the debug button started in Idle
+    sim.guiAlive = false;
+    sim.run(Config::GUI_TIMEOUT_MS + Sim::GUI_PING_MS + 20);
+    CHECK(!sim.m.running);
+    CHECK(sim.sm.state() == State::Idle);
+    CHECK(!sim.anyText(Cmd::ESP_error, "GUI silent")); // nothing was interrupted: debug text only
+}
+
+TEST(heartbeat_from_an_unknown_gui_is_answered_once) {
+    Sim sim;
+    sim.run(3000); // nobody ever talked to the ESP: nothing to time out
+    CHECK(!sim.anyText(Cmd::ESP_debug, "GUI silent"));
+    CHECK(!sim.anyText(Cmd::ESP_error, "GUI silent"));
+    sim.command(Cmd::GUI_heartbeat);
+    CHECK(sim.count(Cmd::ESP_not_connected) == 1);
+    sim.command(Cmd::GUI_heartbeat);
+    CHECK(sim.count(Cmd::ESP_not_connected) == 1);
+    sim.run(1000);
+    CHECK(sim.sm.state() == State::Idle);
 }
 
 TEST(force_sign) {

@@ -72,6 +72,19 @@ void StateMachine::pollDrive() {
 }
 
 void StateMachine::handleCommand(const Command& command, uint32_t nowMs) {
+    // Any command shows the GUI is alive. A heartbeat from a GUI that wasn't linked means
+    // the ESP lost the link (it rebooted, or it timed out and stopped the motor) and the
+    // GUI doesn't know: tell it, it answers with GUI_check_connection.
+    const bool wasLinked = guiLinked_;
+    guiLinked_ = true;
+    guiLastMs_ = nowMs;
+    if (command.flag == Cmd::GUI_heartbeat) {
+        if (!wasLinked) {
+            gui_->send(Cmd::ESP_not_connected);
+        }
+        return;
+    }
+
     switch (command.flag) {
         case Cmd::GUI_check_connection:
             abort();
@@ -150,6 +163,9 @@ void StateMachine::onSample(const SensorSample& sample, uint32_t nowMs) {
 }
 
 void StateMachine::tick(uint32_t nowMs) {
+    if (guiLinked_ && nowMs - guiLastMs_ > GUI_TIMEOUT_MS) {
+        onGuiLost(nowMs);
+    }
     if (nowMs - lastLiveDataMs_ >= HEARTBEAT_PERIOD_MS) {
         lastLiveDataMs_ = nowMs;
         sendLiveData(nowMs);
@@ -200,9 +216,13 @@ void StateMachine::onCalibrate(uint32_t nowMs) {
         return;
     }
     enterMotionState(State::Calibration, nowMs);
-    restForce_.start(nowMs, CALIBRATION_SETTLE_MS, CALIBRATION_REST_SAMPLES);
-    calibrationPhase_ = CalibrationPhase::BottomForce;
-    report(Cmd::ESP_debug, "Calibration: measuring the bottom force");
+    if (!startMotor(CALIBRATION_CENTIHZ)) {
+        return;
+    }
+    calibrationMotionStartMs_ = nowMs;
+    turnFinder_.start(STROKE_TURN_HYSTERESIS_COUNTS, STROKE_MIN_RANGE_COUNTS);
+    calibrationPhase_ = CalibrationPhase::FindStroke;
+    report(Cmd::ESP_debug, "Calibration: looking for the stroke");
 }
 
 // Accepted in any state: the window only depends on the load cell, and a
@@ -306,6 +326,26 @@ void StateMachine::onDebugDriveFrame(const Command& command) {
     }
 }
 
+// The GUI closed, crashed, froze or was unplugged: nobody is left to stop the motor, so
+// stop it. A Panic stays as it is: the motor is already stopped, and the GUI hears about
+// it when it connects again. The Idle case stops the motor too: the debug button can
+// run it from there.
+void StateMachine::onGuiLost(uint32_t nowMs) {
+    guiLinked_ = false;
+    const unsigned long silentMs = (unsigned long)(nowMs - guiLastMs_);
+    const State was = state_;
+    if (was == State::Panic) {
+        report(Cmd::ESP_debug, "GUI silent for %lu ms: link dropped", silentMs);
+        return;
+    }
+    abort(); // motor stopped, Idle; the points of a run so far are still sent
+    if (was == State::Idle) {
+        report(Cmd::ESP_debug, "GUI silent for %lu ms: link dropped", silentMs);
+    } else {
+        report(Cmd::ESP_error, "GUI silent for %lu ms: %s stopped", silentMs, stateName(was));
+    }
+}
+
 void StateMachine::onReboot() {
     stopMotor();
     // No keep-alive while the ESP restarts: turn the timeout off so the drive
@@ -342,61 +382,56 @@ bool StateMachine::safetyChecksPass() {
 }
 
 // Run calibration, with the shock mounted (so the yoke starts near the bottom):
-// bottom force at rest, the stroke from one slow cycle, then the top force,
-// averaged through the top at an even slower speed. See config.h.
+// the stroke from one cycle at CALIBRATION_CENTIHZ, then, at the slower
+// CALIBRATION_FIT_CENTIHZ, one cycle for the static force line. See config.h.
 void StateMachine::updateCalibration(uint32_t nowMs) {
-    if (calibrationPhase_ != CalibrationPhase::BottomForce &&
-        nowMs - calibrationMotionStartMs_ >= CALIBRATION_TIMEOUT_MS) {
+    if (nowMs - calibrationMotionStartMs_ >= CALIBRATION_TIMEOUT_MS) {
         enterPanic(FaultReason::StrokeNotFound, "calibration not done within %lu s",
                    (unsigned long)(CALIBRATION_TIMEOUT_MS / 1000));
         return;
     }
     switch (calibrationPhase_) {
-        case CalibrationPhase::BottomForce:
-            if (!restForce_.update(force_, nowMs)) {
-                return;
-            }
-            bottomForce_ = restForce_.value();
-            if (!startMotor(CALIBRATION_CENTIHZ)) {
-                return;
-            }
-            calibrationMotionStartMs_ = nowMs;
-            turnFinder_.start(STROKE_TURN_HYSTERESIS_COUNTS, STROKE_MIN_RANGE_COUNTS);
-            calibrationPhase_ = CalibrationPhase::FindStroke;
-            report(Cmd::ESP_debug, "Calibration: bottom force %ld counts, looking for the stroke",
-                   (long)bottomForce_);
-            return;
-
         case CalibrationPhase::FindStroke:
             turnFinder_.update(position_);
             if (!turnFinder_.found()) {
                 return;
             }
             setStroke(turnFinder_.min(), turnFinder_.max());
-            approach_.start(strokeMin_, strokeMax_, !BOTTOM_AT_HIGH_POSITION, CALIBRATION_SLOW_PERMILLE);
-            calibrationPhase_ = CalibrationPhase::ApproachTop;
-            report(Cmd::ESP_debug, "Calibration: stroke %ld to %ld, going to the top", (long)strokeMin_,
-                   (long)strokeMax_);
-            return;
-
-        case CalibrationPhase::ApproachTop:
-            if (!approach_.update(position_)) {
-                return;
-            }
-            if (!drive_->setFrequency(CALIBRATION_TOP_CENTIHZ)) {
+            if (!drive_->setFrequency(CALIBRATION_FIT_CENTIHZ)) {
                 enterPanic(FaultReason::DriveFault, "drive command not sent");
                 return;
             }
-            topForceAverage_.start(strokeMin_, strokeMax_, !BOTTOM_AT_HIGH_POSITION,
-                                   CALIBRATION_TOP_WINDOW_PERMILLE);
-            calibrationPhase_ = CalibrationPhase::TopForce;
+            drive_->forgetRunningFrequency(); // the speed the drive reported before doesn't count
+            lastQueryMs_ = nowMs - DRIVE_QUERY_PERIOD_MS; // ask right away
+            startPhaseClock(nowMs);
+            calibrationPhase_ = CalibrationPhase::SlowDown;
+            report(Cmd::ESP_debug, "Calibration: stroke %ld to %ld, slowing to %u.%02u Hz", (long)strokeMin_,
+                   (long)strokeMax_, (unsigned)(CALIBRATION_FIT_CENTIHZ / 100), (unsigned)(CALIBRATION_FIT_CENTIHZ % 100));
             return;
 
-        case CalibrationPhase::TopForce:
-            if (!topForceAverage_.update(position_, force_)) {
+        case CalibrationPhase::SlowDown:
+            switch (checkSpeed(CALIBRATION_FIT_CENTIHZ, nowMs)) {
+                case SpeedCheck::Waiting:
+                    return;
+                case SpeedCheck::TimedOut:
+                    enterPanic(FaultReason::DriveFault, "didn't slow to %u.%02u Hz", (unsigned)(CALIBRATION_FIT_CENTIHZ / 100),
+                               (unsigned)(CALIBRATION_FIT_CENTIHZ % 100));
+                    return;
+                case SpeedCheck::Reached:
+                    break;
+            }
+            staticFit_.start(strokeMin_, strokeMax_, BOTTOM_AT_HIGH_POSITION, CALIBRATION_END_WINDOW_PERMILLE,
+                             STROKE_TURN_HYSTERESIS_COUNTS);
+            calibrationPhase_ = CalibrationPhase::Fit;
+            report(Cmd::ESP_debug, "Calibration: measuring the static force");
+            return;
+
+        case CalibrationPhase::Fit:
+            if (!staticFit_.update(position_, force_)) {
                 return;
             }
-            topForce_ = topForceAverage_.value();
+            bottomForce_ = staticFit_.bottomLine();
+            topForce_ = staticFit_.topLine();
             finishCalibration(nowMs);
             return;
     }
@@ -424,15 +459,24 @@ void StateMachine::updateOperating(const SensorSample& sample, uint32_t nowMs) {
     const SequenceStep& step = steps_[stepIndex_];
     switch (runPhase_) {
         case RunPhase::SpeedingUp:
-            switch (checkSpeed(step.targetCentiHz, nowMs)) {
-                case SpeedCheck::Waiting:
-                    return;
-                case SpeedCheck::TimedOut:
-                    enterPanic(FaultReason::DriveFault, "didn't reach %u.%02u Hz",
-                               (unsigned)(step.targetCentiHz / 100), (unsigned)(step.targetCentiHz % 100));
-                    return;
-                case SpeedCheck::Reached:
-                    break;
+            if (!speedSettle_.update(position_, sample.timeUs)) {
+                uint32_t timeoutMs = SPEEDUP_TIMEOUT_MS;
+                const uint32_t slowCycles = SETTLE_TIMEOUT_CYCLES * (speedSettle_.expectedPeriodUs() / 1000);
+                if (slowCycles > timeoutMs) {
+                    timeoutMs = slowCycles; // a slow speed needs several of its (long) cycles
+                }
+                if (nowMs - phaseStartMs_ >= timeoutMs) {
+                    enterPanic(FaultReason::DriveFault, "yoke didn't settle at %u.%02u Hz (cycle %lu ms, expected %lu ms)",
+                               (unsigned)(step.targetCentiHz / 100), (unsigned)(step.targetCentiHz % 100),
+                               (unsigned long)(speedSettle_.measuredPeriodUs() / 1000),
+                               (unsigned long)(speedSettle_.expectedPeriodUs() / 1000));
+                }
+                return;
+            }
+            if (speedSettle_.offTarget()) {
+                report(Cmd::ESP_message, "Step %u: steady at a cycle of %lu ms, %lu ms expected (slip?)",
+                       (unsigned)(stepIndex_ + 1), (unsigned long)(speedSettle_.measuredPeriodUs() / 1000),
+                       (unsigned long)(speedSettle_.expectedPeriodUs() / 1000));
             }
             // The step's section starts with its first cycle (below); until
             // then, from here.
@@ -542,6 +586,11 @@ bool StateMachine::beginStep(uint32_t nowMs) {
     runPhase_ = RunPhase::SpeedingUp;
     startPhaseClock(nowMs);
     drive_->forgetRunningFrequency();
+    // the yoke does one cycle in DRIVE_TO_YOKE_RATIO / frequency seconds
+    const uint32_t expectedUs = step.targetCentiHz == 0 ? 0
+        : (uint32_t)((uint64_t)DRIVE_TO_YOKE_RATIO * 100000000ULL / (step.targetCentiHz + DRIVE_FREQUENCY_OFFSET_CENTIHZ));
+    speedSettle_.start(strokeMin_, strokeMax_, expectedUs, SETTLE_TARGET_PERMILLE, SETTLE_AGREE_PERMILLE,
+                       SETTLE_BAND_PERMILLE, SETTLE_STEADY_PERIODS, SETTLE_OFF_TARGET_PERMILLE, SETTLE_SINGLE_CYCLE_US);
     report(Cmd::ESP_debug, "Step %u of %u: %u.%02u Hz, %u cycles", (unsigned)(stepIndex_ + 1),
            (unsigned)stepsExpected_, (unsigned)(step.targetCentiHz / 100), (unsigned)(step.targetCentiHz % 100),
            (unsigned)step.cycles);
@@ -591,9 +640,9 @@ void StateMachine::finishRun() {
 void StateMachine::finishCalibration(uint32_t nowMs) {
     stopMotor();
     sendCalibrationData();
-    report(Cmd::ESP_message, "Calibration done: stroke %ld to %ld, bottom force %ld, top force %ld counts "
-           "(%lu samples at the top)", (long)strokeMin_, (long)strokeMax_, (long)bottomForce_, (long)topForce_,
-           (unsigned long)topForceAverage_.count());
+    report(Cmd::ESP_message, "Calibration done: stroke %ld to %ld, static force %ld at the bottom, %ld at the top "
+           "counts (%lu samples at the ends, %lu in the middle)", (long)strokeMin_, (long)strokeMax_, (long)bottomForce_,
+           (long)topForce_, (unsigned long)staticFit_.endSamples(), (unsigned long)staticFit_.branchSamples());
     state_ = State::Armed;
     armedSinceMs_ = nowMs;
 }
@@ -629,34 +678,50 @@ void StateMachine::finishTar() {
 // Bottom out
 // =============================================================================
 
-// Parks the yoke at the bottom: brings the motor to TAR_CENTIHZ (from whatever
-// it turns at), then stops it when the yoke passes TAR_STOP_PERMILLE on its
-// way down; the motor still turns a little while it decelerates. The stroke
-// must be known and the motor running.
+// Parks the yoke at the bottom. First the motor slows to BOTTOM_OUT_CENTIHZ
+// (from whatever it turns at: after a fast run that takes a while) and the drive
+// has to REPORT that speed. Only then is the stop point armed: the stop is sent
+// when the yoke passes TAR_STOP_PERMILLE on its way down, and the motor still
+// turns a little while it decelerates, the less the slower it was turning. The
+// stroke must be known and the motor running.
 bool StateMachine::startBottomOut(uint32_t nowMs) {
-    if (!drive_->setFrequency(TAR_CENTIHZ)) {
+    if (!drive_->setFrequency(BOTTOM_OUT_CENTIHZ)) {
         enterPanic(FaultReason::DriveFault, "drive command not sent");
         return false;
     }
-    drive_->forgetRunningFrequency();
+    drive_->forgetRunningFrequency(); // the speed the drive reported before doesn't count
+    lastQueryMs_ = nowMs - DRIVE_QUERY_PERIOD_MS; // ask right away
     startPhaseClock(nowMs);
-    bottomOutPhase_ = BottomOutPhase::ReachSpeed;
+    bottomOutPhase_ = BottomOutPhase::SlowDown;
+    report(Cmd::ESP_debug, "Bottom out: slowing to %u.%02u Hz", (unsigned)(BOTTOM_OUT_CENTIHZ / 100),
+           (unsigned)(BOTTOM_OUT_CENTIHZ % 100));
     return true;
 }
 
 StateMachine::Progress StateMachine::updateBottomOut(uint32_t nowMs) {
     switch (bottomOutPhase_) {
-        case BottomOutPhase::ReachSpeed:
-            switch (checkSpeed(TAR_CENTIHZ, nowMs)) {
+        case BottomOutPhase::SlowDown:
+            switch (checkSpeed(BOTTOM_OUT_CENTIHZ, nowMs, BOTTOM_OUT_TOLERANCE_CENTIHZ, BOTTOM_OUT_ASSUMED_MS,
+                               BOTTOM_OUT_TIMEOUT_MS)) {
                 case SpeedCheck::Waiting:
                     return Progress::Busy;
                 case SpeedCheck::TimedOut:
-                    enterPanic(FaultReason::DriveFault, "didn't reach %u.%02u Hz", (unsigned)(TAR_CENTIHZ / 100),
-                               (unsigned)(TAR_CENTIHZ % 100));
+                    enterPanic(FaultReason::DriveFault, "didn't slow to %u.%02u Hz", (unsigned)(BOTTOM_OUT_CENTIHZ / 100),
+                               (unsigned)(BOTTOM_OUT_CENTIHZ % 100));
                     return Progress::Failed;
                 case SpeedCheck::Reached:
                     break;
             }
+            startPhaseClock(nowMs);
+            bottomOutPhase_ = BottomOutPhase::SlowSettle;
+            return Progress::Busy;
+
+        case BottomOutPhase::SlowSettle:
+            if (nowMs - phaseStartMs_ < BOTTOM_OUT_SETTLE_MS) {
+                return Progress::Busy;
+            }
+            report(Cmd::ESP_debug, "Bottom out: at %u.%02u Hz, looking for the stop point",
+                   (unsigned)(BOTTOM_OUT_CENTIHZ / 100), (unsigned)(BOTTOM_OUT_CENTIHZ % 100));
             approach_.start(strokeMin_, strokeMax_, BOTTOM_AT_HIGH_POSITION, TAR_STOP_PERMILLE);
             startPhaseClock(nowMs);
             bottomOutPhase_ = BottomOutPhase::Seek;
@@ -846,7 +911,8 @@ void StateMachine::enterPanic(FaultReason reason, const char* fmt, ...) {
 // Asks the drive for its running frequency every DRIVE_QUERY_PERIOD_MS and
 // compares the latest answer with the target. A drive that never answers is
 // assumed to get there in SPEEDUP_ASSUMED_MS.
-StateMachine::SpeedCheck StateMachine::checkSpeed(uint16_t targetCentiHz, uint32_t nowMs) {
+StateMachine::SpeedCheck StateMachine::checkSpeed(uint16_t targetCentiHz, uint32_t nowMs, int32_t toleranceCentiHz,
+                                                  uint32_t assumedMs, uint32_t timeoutMs) {
     if (nowMs - lastQueryMs_ >= DRIVE_QUERY_PERIOD_MS) {
         lastQueryMs_ = nowMs;
         drive_->queryRunningFrequency(); // refused = queue full, tried again next period
@@ -855,13 +921,13 @@ StateMachine::SpeedCheck StateMachine::checkSpeed(uint16_t targetCentiHz, uint32
     uint16_t centiHz;
     if (drive_->runningFrequency(centiHz)) {
         const int32_t diff = (int32_t)centiHz - (int32_t)targetCentiHz;
-        if (diff <= SPEED_TOLERANCE_CENTIHZ && diff >= -SPEED_TOLERANCE_CENTIHZ) {
+        if (diff <= toleranceCentiHz && diff >= -toleranceCentiHz) {
             return SpeedCheck::Reached;
         }
-    } else if (waited >= SPEEDUP_ASSUMED_MS) {
+    } else if (waited >= assumedMs) {
         return SpeedCheck::Reached;
     }
-    return waited >= SPEEDUP_TIMEOUT_MS ? SpeedCheck::TimedOut : SpeedCheck::Waiting;
+    return waited >= timeoutMs ? SpeedCheck::TimedOut : SpeedCheck::Waiting;
 }
 
 void StateMachine::startPhaseClock(uint32_t nowMs) {
@@ -889,7 +955,7 @@ bool StateMachine::startMotor(uint16_t centiHz) {
     return true;
 }
 
-// ESP_calibration_data: [stroke min][stroke max][bottom force][top force], 24-bit raw counts.
+// ESP_calibration_data: [stroke min][stroke max][static force at the bottom][static force at the top], 24-bit raw counts.
 void StateMachine::sendCalibrationData() {
     uint8_t payload[12];
     writeInt24BE(strokeMin_, payload);

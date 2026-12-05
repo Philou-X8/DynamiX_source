@@ -1,6 +1,7 @@
 #pragma once
 #include <stdint.h>
 #include <stddef.h>
+#include "config.h"
 #include "cycle_counter.h"
 #include "printf_format.h"
 #include "protocol.h"
@@ -23,6 +24,8 @@ class PointBuffer;
 //        --reset button on the machine (relay closed again)--> Idle
 //   any state --GUI_abort / GUI_check_connection--> Idle (motor stopped),
 //        except Panic while the safety circuit is open
+//   any state --no sign of life from the GUI for GUI_TIMEOUT_MS--> Idle (motor stopped),
+//        except Panic, which stays. The GUI is told when it comes back (ESP_not_connected).
 enum class State : uint8_t {
     Idle,        // motor stopped, nothing measured
     Panic,       // a fault stopped the motor. Left by the machine's reset button for a
@@ -81,15 +84,14 @@ public:
 
 private:
     enum class RunPhase : uint8_t {
-        SpeedingUp, // step frequency sent, waiting for the drive to get there
+        SpeedingUp, // step frequency sent, waiting for the yoke's cycle time to settle (SpeedSettle)
         Counting,   // at speed, counting cycles
         BottomOut,  // every step done, no more points: parking the yoke at the bottom
     };
     enum class CalibrationPhase : uint8_t {
-        BottomForce, // motor stopped (yoke near the bottom): average the force
-        FindStroke,  // a little over one cycle at CALIBRATION_CENTIHZ: where the yoke turns back
-        ApproachTop, // on the way up: slow down to CALIBRATION_TOP_CENTIHZ before the top
-        TopForce,    // average the force through the top
+        FindStroke, // a little over one cycle at CALIBRATION_CENTIHZ: where the yoke turns back
+        SlowDown,   // CALIBRATION_FIT_CENTIHZ sent, waiting for the drive to report it
+        Fit,        // one slow cycle: the static force line
     };
     enum class TarPhase : uint8_t {
         EmptyLoad,  // motor stopped: average the force with nothing on the bench (TAR only)
@@ -98,7 +100,8 @@ private:
     };
     // The bottom out, shared by the TAR, GUI_bottom_out and the end of a run.
     enum class BottomOutPhase : uint8_t {
-        ReachSpeed, // TAR_CENTIHZ sent, waiting for the drive to get there
+        SlowDown,   // BOTTOM_OUT_CENTIHZ sent, waiting for the drive to report it
+        SlowSettle, // the speed is reported: let it settle before arming the stop point
         Seek,       // wait for the yoke to pass the stop point on its way down
         Stopping,   // stop sent, wait for the drive to reach 0 Hz
         Settle,     // stopped, let the yoke settle before reading where it is
@@ -115,6 +118,7 @@ private:
     void onTarRequest(bool measureEmptyLoad, uint32_t nowMs);
     void onDebugDriveFrame(const Command& command);
     void onReboot();
+    void onGuiLost(uint32_t nowMs);
 
     // --- Per sample, per state
     bool safetyChecksPass();
@@ -151,7 +155,8 @@ private:
     void enterPanic(FaultReason reason, const char* fmt = nullptr, ...) PRINTF_FORMAT(3, 4);
 
     // --- Helpers
-    SpeedCheck checkSpeed(uint16_t targetCentiHz, uint32_t nowMs);
+    SpeedCheck checkSpeed(uint16_t targetCentiHz, uint32_t nowMs, int32_t toleranceCentiHz = Config::SPEED_TOLERANCE_CENTIHZ,
+                          uint32_t assumedMs = Config::SPEEDUP_ASSUMED_MS, uint32_t timeoutMs = Config::SPEEDUP_TIMEOUT_MS);
     void startPhaseClock(uint32_t nowMs);
     void startStrokeSearch(uint32_t nowMs);
     void setStroke(int32_t strokeMin, int32_t strokeMax);
@@ -180,6 +185,10 @@ private:
     uint32_t lastLiveDataMs_ = 0;
     int32_t temperature_ = 0;          // 0.01 degC, 0 = unknown
 
+    // --- GUI link: linked by the first command, dropped after GUI_TIMEOUT_MS without one
+    bool guiLinked_ = false;
+    uint32_t guiLastMs_ = 0;           // when the last command arrived
+
     // --- Sensors (every new sample)
     bool haveSample_ = false;
     uint32_t lastSampleMs_ = 0;
@@ -197,17 +206,17 @@ private:
     int32_t strokeMax_ = 0;
     bool emptyLoadKnown_ = false;
     int32_t emptyLoad_ = 0;      // TAR: force with nothing on the bench
-    int32_t bottomForce_ = 0;    // calibration: at rest near the bottom, shock mounted
-    int32_t topForce_ = 0;       // calibration: through the top at slow speed
+    int32_t bottomForce_ = 0;    // calibration: static force (shock mounted) at the bottom of the stroke
+    int32_t topForce_ = 0;       // calibration: static force at the top (a line fit, see StaticForceFit)
     int32_t forceMin_ = 0;       // failsafe window, raw counts (GUI_set_failsafe)
     int32_t forceMax_ = 0;
 
     // --- Phase bookkeeping (Calibration, Operating, Tar)
     uint32_t phaseStartMs_ = 0;
     uint32_t lastQueryMs_ = 0;   // last running-frequency query
-    RestForce restForce_;        // TAR empty load, calibration bottom force
+    RestForce restForce_;        // TAR empty load
     StrokeFinder strokeFinder_;  // TAR: stroke from a settled range
-    BottomOutPhase bottomOutPhase_ = BottomOutPhase::ReachSpeed;
+    BottomOutPhase bottomOutPhase_ = BottomOutPhase::SlowDown;
     EndApproach approach_;       // bottom out stop point, calibration slow-down point
 
     // --- Armed: the run being prepared
@@ -226,12 +235,13 @@ private:
     uint32_t lastCycleMs_ = 0;
     uint8_t cyclesDone_ = 0;
     CycleCounter cycleCounter_;
+    SpeedSettle speedSettle_;
 
     // --- Calibration
-    CalibrationPhase calibrationPhase_ = CalibrationPhase::BottomForce;
+    CalibrationPhase calibrationPhase_ = CalibrationPhase::FindStroke;
     uint32_t calibrationMotionStartMs_ = 0;
     TurnStrokeFinder turnFinder_;
-    EndForceAverage topForceAverage_;
+    StaticForceFit staticFit_;
 
     // --- Tar
     TarPhase tarPhase_ = TarPhase::EmptyLoad;
