@@ -28,21 +28,30 @@ namespace DynamiX_HMI.Sequencer
         
         private Func<CommandPacket, StateTransition> StateDelegate;
         //private delegate StateTransition StateCommandDelegate(CommandPacket command);
+        private StateTransition lastTransition; // should be equivalent to current state
+
 
         public MachineController(SerialController controller)
         {
 
             StateDelegate = DoStateDisconnected;
+            lastTransition = StateTransition.Disconnected;
 
         }
 
         /// <summary> True in Idle: nothing running, a run or a TAR can be started. </summary>
         public bool IsIdle => StateDelegate == DoStateIdle;
 
+        public StateTransition State => lastTransition;
+        public StateTransition GetCurrentState()
+        {
+            return lastTransition;
+        }
+
         public StateTransition CommandTransition(CommandPacket command)
         {
             //StateDelegate = IdleState;
-            
+
             if (command.flag == CommandFlags.GUI_disconnected)
             {
                 StateDelegate = DoStateDisconnected;
@@ -59,6 +68,9 @@ namespace DynamiX_HMI.Sequencer
                      && StateDelegate != DoStateDisconnected
                      && StateDelegate != DoStateConnecting)
             {
+                // TODO: Check what actually trigger this state and if it's better to enter Disconnected instead
+                // If we dont enter disconnected, some ongoing stuff might end up hanging. Double check this.
+                // We also want to move conditionnal state transitions to the transition functions bellow.
                 StateDelegate = DoStateConnecting;
                 return StateTransition.Connecting;
             }
@@ -68,6 +80,7 @@ namespace DynamiX_HMI.Sequencer
                      && StateDelegate != DoStateDisconnected
                      && StateDelegate != DoStateConnecting)
             {
+                // TODO: move conditionnal state transitions to the transition functions bellow.
                 if (StateDelegate == DoStatePanic)
                 {
                     return StateTransition.None; // already there
@@ -78,6 +91,10 @@ namespace DynamiX_HMI.Sequencer
 
             // Change the state handler
             StateTransition transitionType = StateDelegate(command);
+            if (transitionType != StateTransition.None)
+            {
+                lastTransition = transitionType;
+            }
 
             return transitionType;
         }

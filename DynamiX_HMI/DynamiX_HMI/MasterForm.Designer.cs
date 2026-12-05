@@ -35,8 +35,10 @@
             serialPanel = new DynamiX_HMI.Serial.SerialPanel();
             groupBoxMachine = new GroupBox();
             tableLayoutPanel1 = new TableLayoutPanel();
+            buttonRearm = new Button();
             buttonMachineStop = new Button();
             buttonMachineStart = new Button();
+            buttonBottomOut = new Button();
             buttonTar = new Button();
             groupBoxSequence = new GroupBox();
             sequencePanel1 = new DynamiX_HMI.Sequencer.SequencePanel();
@@ -69,6 +71,7 @@
             tableLayoutPanel4 = new TableLayoutPanel();
             labelStatus = new Label();
             buttonOptions = new Button();
+            buttonSleep = new Button();
             optionPanel1 = new DynamiX_HMI.Menus.OptionPanel();
             runPanel1 = new DynamiX_HMI.Grapher.RunPanel();
             groupBoxProject = new GroupBox();
@@ -77,7 +80,6 @@
             textBoxProject = new TextBox();
             buttonProjectLoad = new Button();
             buttonProjectBrowse = new Button();
-            buttonSleep = new Button();
             leftGridLayout.SuspendLayout();
             groupBoxMachine.SuspendLayout();
             tableLayoutPanel1.SuspendLayout();
@@ -119,7 +121,7 @@
             richTextBoxMessages.ReadOnly = true;
             tableLayoutPanel2.SetRowSpan(richTextBoxMessages, 3);
             richTextBoxMessages.ScrollBars = RichTextBoxScrollBars.Vertical;
-            richTextBoxMessages.Size = new Size(446, 74);
+            richTextBoxMessages.Size = new Size(426, 74);
             richTextBoxMessages.TabIndex = 3;
             richTextBoxMessages.TabStop = false;
             richTextBoxMessages.Text = "";
@@ -152,41 +154,43 @@
             leftGridLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 40F));
             leftGridLayout.RowStyles.Add(new RowStyle());
             leftGridLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
-            leftGridLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 150F));
+            leftGridLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 200F));
             leftGridLayout.Size = new Size(250, 657);
             leftGridLayout.TabIndex = 1;
             // 
             // serialPanel
             // 
-            serialPanel.AutoSize = true;
-            serialPanel.AutoSizeMode = AutoSizeMode.GrowAndShrink;
             serialPanel.Dock = DockStyle.Fill;
             serialPanel.Location = new Point(1, 42);
             serialPanel.Margin = new Padding(0);
-            serialPanel.MinimumSize = new Size(200, 220);
+            serialPanel.MinimumSize = new Size(200, 160);
             serialPanel.Name = "serialPanel";
-            serialPanel.Size = new Size(248, 220);
+            serialPanel.Size = new Size(248, 160);
             serialPanel.TabIndex = 2;
             // 
             // groupBoxMachine
             // 
             groupBoxMachine.Controls.Add(tableLayoutPanel1);
             groupBoxMachine.Dock = DockStyle.Fill;
-            groupBoxMachine.Location = new Point(4, 509);
+            groupBoxMachine.Location = new Point(4, 459);
             groupBoxMachine.MinimumSize = new Size(0, 100);
             groupBoxMachine.Name = "groupBoxMachine";
-            groupBoxMachine.Size = new Size(242, 144);
+            groupBoxMachine.Size = new Size(242, 194);
             groupBoxMachine.TabIndex = 3;
             groupBoxMachine.TabStop = false;
-            groupBoxMachine.Text = "Machine Control";
+            groupBoxMachine.Text = "Machine Control: Not Connected";
             // 
             // tableLayoutPanel1
             // 
-            tableLayoutPanel1.ColumnCount = 1;
-            tableLayoutPanel1.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            tableLayoutPanel1.ColumnCount = 3;
+            tableLayoutPanel1.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.3333321F));
+            tableLayoutPanel1.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.3333321F));
+            tableLayoutPanel1.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.3333321F));
+            tableLayoutPanel1.Controls.Add(buttonRearm, 0, 0);
             tableLayoutPanel1.Controls.Add(buttonMachineStop, 0, 2);
             tableLayoutPanel1.Controls.Add(buttonMachineStart, 0, 1);
-            tableLayoutPanel1.Controls.Add(buttonTar, 0, 0);
+            tableLayoutPanel1.Controls.Add(buttonBottomOut, 2, 0);
+            tableLayoutPanel1.Controls.Add(buttonTar, 1, 0);
             tableLayoutPanel1.Dock = DockStyle.Fill;
             tableLayoutPanel1.Location = new Point(3, 19);
             tableLayoutPanel1.Name = "tableLayoutPanel1";
@@ -194,15 +198,28 @@
             tableLayoutPanel1.RowStyles.Add(new RowStyle(SizeType.Percent, 33.3333321F));
             tableLayoutPanel1.RowStyles.Add(new RowStyle(SizeType.Percent, 33.3333321F));
             tableLayoutPanel1.RowStyles.Add(new RowStyle(SizeType.Percent, 33.3333321F));
-            tableLayoutPanel1.Size = new Size(236, 122);
+            tableLayoutPanel1.Size = new Size(236, 172);
             tableLayoutPanel1.TabIndex = 0;
+            // 
+            // buttonRearm
+            // 
+            buttonRearm.Dock = DockStyle.Fill;
+            buttonRearm.Enabled = false;
+            buttonRearm.Location = new Point(3, 3);
+            buttonRearm.Name = "buttonRearm";
+            buttonRearm.Size = new Size(72, 51);
+            buttonRearm.TabIndex = 5;
+            buttonRearm.Text = "Rearm";
+            buttonRearm.UseVisualStyleBackColor = true;
+            buttonRearm.Click += buttonRearm_Click;
             // 
             // buttonMachineStop
             // 
+            tableLayoutPanel1.SetColumnSpan(buttonMachineStop, 3);
             buttonMachineStop.Dock = DockStyle.Fill;
-            buttonMachineStop.Location = new Point(3, 83);
+            buttonMachineStop.Location = new Point(3, 117);
             buttonMachineStop.Name = "buttonMachineStop";
-            buttonMachineStop.Size = new Size(230, 36);
+            buttonMachineStop.Size = new Size(230, 52);
             buttonMachineStop.TabIndex = 2;
             buttonMachineStop.Text = "Abort";
             buttonMachineStop.UseVisualStyleBackColor = true;
@@ -210,23 +227,35 @@
             // 
             // buttonMachineStart
             // 
+            tableLayoutPanel1.SetColumnSpan(buttonMachineStart, 3);
             buttonMachineStart.Dock = DockStyle.Fill;
-            buttonMachineStart.Location = new Point(3, 43);
+            buttonMachineStart.Location = new Point(3, 60);
             buttonMachineStart.Name = "buttonMachineStart";
-            buttonMachineStart.Size = new Size(230, 34);
+            buttonMachineStart.Size = new Size(230, 51);
             buttonMachineStart.TabIndex = 0;
             buttonMachineStart.Text = "Start Run";
             buttonMachineStart.UseVisualStyleBackColor = true;
             buttonMachineStart.Click += buttonMachineStart_Click;
             // 
+            // buttonBottomOut
+            // 
+            buttonBottomOut.Dock = DockStyle.Fill;
+            buttonBottomOut.Location = new Point(159, 3);
+            buttonBottomOut.Name = "buttonBottomOut";
+            buttonBottomOut.Size = new Size(74, 51);
+            buttonBottomOut.TabIndex = 4;
+            buttonBottomOut.Text = "Bottom Out";
+            buttonBottomOut.UseVisualStyleBackColor = true;
+            buttonBottomOut.Click += buttonBottomOut_Click;
+            // 
             // buttonTar
             // 
             buttonTar.Dock = DockStyle.Fill;
-            buttonTar.Location = new Point(3, 3);
+            buttonTar.Location = new Point(81, 3);
             buttonTar.Name = "buttonTar";
-            buttonTar.Size = new Size(230, 34);
+            buttonTar.Size = new Size(72, 51);
             buttonTar.TabIndex = 3;
-            buttonTar.Text = "TAR and bottom out";
+            buttonTar.Text = "TAR";
             buttonTar.UseVisualStyleBackColor = true;
             buttonTar.Click += buttonTar_Click;
             // 
@@ -234,9 +263,9 @@
             // 
             groupBoxSequence.Controls.Add(sequencePanel1);
             groupBoxSequence.Dock = DockStyle.Fill;
-            groupBoxSequence.Location = new Point(4, 266);
+            groupBoxSequence.Location = new Point(4, 206);
             groupBoxSequence.Name = "groupBoxSequence";
-            groupBoxSequence.Size = new Size(242, 236);
+            groupBoxSequence.Size = new Size(242, 246);
             groupBoxSequence.TabIndex = 0;
             groupBoxSequence.TabStop = false;
             groupBoxSequence.Text = "Sequence Builder";
@@ -246,7 +275,7 @@
             sequencePanel1.Dock = DockStyle.Fill;
             sequencePanel1.Location = new Point(3, 19);
             sequencePanel1.Name = "sequencePanel1";
-            sequencePanel1.Size = new Size(236, 214);
+            sequencePanel1.Size = new Size(236, 224);
             sequencePanel1.TabIndex = 0;
             // 
             // mainSplitContainerLeft
@@ -552,7 +581,7 @@
             // 
             tableLayoutPanel2.ColumnCount = 2;
             tableLayoutPanel2.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-            tableLayoutPanel2.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 80F));
+            tableLayoutPanel2.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 100F));
             tableLayoutPanel2.Controls.Add(richTextBoxMessages, 0, 0);
             tableLayoutPanel2.Controls.Add(checkBoxError, 1, 0);
             tableLayoutPanel2.Controls.Add(checkBoxMessage, 1, 1);
@@ -573,7 +602,7 @@
             checkBoxError.AutoSize = true;
             checkBoxError.Checked = true;
             checkBoxError.CheckState = CheckState.Checked;
-            checkBoxError.Location = new Point(455, 3);
+            checkBoxError.Location = new Point(435, 3);
             checkBoxError.Name = "checkBoxError";
             checkBoxError.Size = new Size(51, 19);
             checkBoxError.TabIndex = 4;
@@ -586,7 +615,7 @@
             checkBoxMessage.AutoSize = true;
             checkBoxMessage.Checked = true;
             checkBoxMessage.CheckState = CheckState.Checked;
-            checkBoxMessage.Location = new Point(455, 29);
+            checkBoxMessage.Location = new Point(435, 29);
             checkBoxMessage.Name = "checkBoxMessage";
             checkBoxMessage.Size = new Size(72, 19);
             checkBoxMessage.TabIndex = 5;
@@ -597,7 +626,7 @@
             // checkBoxDebug
             // 
             checkBoxDebug.AutoSize = true;
-            checkBoxDebug.Location = new Point(455, 55);
+            checkBoxDebug.Location = new Point(435, 55);
             checkBoxDebug.Name = "checkBoxDebug";
             checkBoxDebug.Size = new Size(61, 19);
             checkBoxDebug.TabIndex = 6;
@@ -664,6 +693,16 @@
             buttonOptions.UseVisualStyleBackColor = true;
             buttonOptions.Click += buttonOptions_Click;
             // 
+            // buttonSleep
+            // 
+            buttonSleep.Dock = DockStyle.Fill;
+            buttonSleep.Location = new Point(119, 3);
+            buttonSleep.Name = "buttonSleep";
+            buttonSleep.Size = new Size(19, 34);
+            buttonSleep.TabIndex = 3;
+            buttonSleep.UseVisualStyleBackColor = true;
+            buttonSleep.Click += buttonSleep_Click;
+            // 
             // optionPanel1
             // 
             optionPanel1.Dock = DockStyle.Fill;
@@ -693,14 +732,15 @@
             // 
             // tableLayoutPanelProject
             // 
-            tableLayoutPanelProject.ColumnCount = 3;
+            tableLayoutPanelProject.ColumnCount = 4;
+            tableLayoutPanelProject.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 34F));
             tableLayoutPanelProject.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50F));
             tableLayoutPanelProject.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50F));
             tableLayoutPanelProject.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 34F));
-            tableLayoutPanelProject.Controls.Add(buttonProjectNew, 0, 1);
+            tableLayoutPanelProject.Controls.Add(buttonProjectLoad, 2, 1);
+            tableLayoutPanelProject.Controls.Add(buttonProjectBrowse, 3, 0);
             tableLayoutPanelProject.Controls.Add(textBoxProject, 0, 0);
-            tableLayoutPanelProject.Controls.Add(buttonProjectLoad, 1, 1);
-            tableLayoutPanelProject.Controls.Add(buttonProjectBrowse, 2, 0);
+            tableLayoutPanelProject.Controls.Add(buttonProjectNew, 0, 1);
             tableLayoutPanelProject.Dock = DockStyle.Fill;
             tableLayoutPanelProject.Location = new Point(3, 19);
             tableLayoutPanelProject.Name = "tableLayoutPanelProject";
@@ -712,10 +752,11 @@
             // 
             // buttonProjectNew
             // 
+            tableLayoutPanelProject.SetColumnSpan(buttonProjectNew, 2);
             buttonProjectNew.Dock = DockStyle.Fill;
             buttonProjectNew.Location = new Point(3, 39);
             buttonProjectNew.Name = "buttonProjectNew";
-            buttonProjectNew.Size = new Size(100, 30);
+            buttonProjectNew.Size = new Size(117, 30);
             buttonProjectNew.TabIndex = 3;
             buttonProjectNew.Text = "New Project";
             buttonProjectNew.UseVisualStyleBackColor = true;
@@ -724,7 +765,7 @@
             // textBoxProject
             // 
             textBoxProject.Anchor = AnchorStyles.Left | AnchorStyles.Right;
-            tableLayoutPanelProject.SetColumnSpan(textBoxProject, 2);
+            tableLayoutPanelProject.SetColumnSpan(textBoxProject, 3);
             textBoxProject.Location = new Point(3, 6);
             textBoxProject.Name = "textBoxProject";
             textBoxProject.ReadOnly = true;
@@ -735,9 +776,9 @@
             // 
             tableLayoutPanelProject.SetColumnSpan(buttonProjectLoad, 2);
             buttonProjectLoad.Dock = DockStyle.Fill;
-            buttonProjectLoad.Location = new Point(109, 39);
+            buttonProjectLoad.Location = new Point(126, 39);
             buttonProjectLoad.Name = "buttonProjectLoad";
-            buttonProjectLoad.Size = new Size(135, 30);
+            buttonProjectLoad.Size = new Size(118, 30);
             buttonProjectLoad.TabIndex = 4;
             buttonProjectLoad.Text = "Load Project";
             buttonProjectLoad.UseVisualStyleBackColor = true;
@@ -755,16 +796,6 @@
             buttonProjectBrowse.UseVisualStyleBackColor = true;
             buttonProjectBrowse.Click += buttonProjectLoad_Click;
             // 
-            // buttonSleep
-            // 
-            buttonSleep.Dock = DockStyle.Fill;
-            buttonSleep.Location = new Point(119, 3);
-            buttonSleep.Name = "buttonSleep";
-            buttonSleep.Size = new Size(19, 34);
-            buttonSleep.TabIndex = 3;
-            buttonSleep.UseVisualStyleBackColor = true;
-            buttonSleep.Click += buttonSleep_Click;
-            // 
             // MasterForm
             // 
             AutoScaleDimensions = new SizeF(7F, 15F);
@@ -772,9 +803,8 @@
             ClientSize = new Size(1053, 657);
             Controls.Add(mainSplitContainerLeft);
             Name = "MasterForm";
-            Text = "MasterForm";
+            Text = "DynamiX Shock Dyno";
             leftGridLayout.ResumeLayout(false);
-            leftGridLayout.PerformLayout();
             groupBoxMachine.ResumeLayout(false);
             tableLayoutPanel1.ResumeLayout(false);
             groupBoxSequence.ResumeLayout(false);
@@ -852,5 +882,7 @@
         private CheckBox checkBoxMessage;
         private CheckBox checkBoxDebug;
         private Button buttonSleep;
+        private Button buttonBottomOut;
+        private Button buttonRearm;
     }
 }

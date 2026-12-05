@@ -14,8 +14,8 @@ namespace DynamiX_HMI.Menus
     internal class Logger
     {
         public Dictionary<LogLevel, bool> visibilityMap;
-        private const int MaxDisplay = 10;
-        private const int MaxMessages = 50;
+        private const int MaxDisplay = 20;
+        private const int MaxMessages = 100;
 
         private readonly Button connectionButton;
         private readonly RichTextBox feed;

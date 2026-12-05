@@ -43,8 +43,8 @@ namespace DynamiX_HMI.Serial
             //sizeX = this.MinimumSize.Width;
             //sizeY = this.MinimumSize.Height;
 
-            sizeX = 200;
-            sizeY = 220;
+            sizeX = this.Size.Width;
+            sizeY = this.Size.Height;
 
             connectionTimer = new System.Windows.Forms.Timer();
             connectionTimer.Interval = 2000; // in ms
@@ -141,8 +141,6 @@ namespace DynamiX_HMI.Serial
 
             }
 
-            
-
             //if (isConnected)
             //{
             //    messageSatus.Text = "Connected";
@@ -212,13 +210,6 @@ namespace DynamiX_HMI.Serial
             ret = serialPort?.Connect(comPort, baudRate) ?? "no Controller";
             messageSatus.Text = ret;
             */
-        }
-
-        private void ButtonReconnect_Click(object sender, EventArgs e)
-        {
-            connectionTimer.Stop();
-
-            serialPort?.Reconnect();
         }
 
         private void ButtonDisconnect_Click(object sender, EventArgs e)

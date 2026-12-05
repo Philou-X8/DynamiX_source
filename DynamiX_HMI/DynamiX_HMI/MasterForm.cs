@@ -235,16 +235,6 @@ namespace DynamiX_HMI
             if (serialPanel.Visible)
             {
                 serialPanel.HidePanel();
-
-                // TODO: Redo this logic so it writes the proper text
-                if (serialController.TryGetName(out string name))
-                {
-                    buttonConnection.Text = name;
-                }
-                else
-                {
-                    buttonConnection.Text = "Not Connected";
-                }
             }
             else
             {
@@ -375,6 +365,13 @@ namespace DynamiX_HMI
             textBoxProject.Text = shown;
         }
 
+        private void buttonRearm_Click(object sender, EventArgs e)
+        {
+            // TODO: request the ESP to attempt to clear drive error, reset safety circuit or any other error
+            // if successful, we'll get an emegency clear message.
+            logger.SetMessage("Requesting Rearm", LogLevel.Debug);
+        }
+
         private void buttonTar_Click(object sender, EventArgs e)
         {
             if (!machineConnected)
@@ -392,6 +389,11 @@ namespace DynamiX_HMI
                 return;
             }
             HandleSerialCommand(new CommandPacket(CommandFlags.GUI_TAR_request, "")); // Idle -> Tar
+        }
+
+        private void buttonBottomOut_Click(object sender, EventArgs e)
+        {
+            // TODO: trigger a bottom out sequence without updating the loadcell TAR.
         }
 
         private void buttonMachineStart_Click(object sender, EventArgs e)
@@ -450,6 +452,11 @@ namespace DynamiX_HMI
             buttonConnection.Text = "Not Connected";
             logger.SetState("State Disconnected");
 
+            groupBoxMachine.Text = "Machine Control: Not Connected";
+            buttonRearm.Enabled = false;
+            buttonTar.Enabled = false;
+            buttonBottomOut.Enabled = false;
+            buttonMachineStart.Enabled = false;
         }
 
         // 
@@ -466,7 +473,7 @@ namespace DynamiX_HMI
 
             FinishRunIfInProgress(); // the ESP lost the link in the middle of a run
 
-            buttonConnection.Text = "Connected: Unknown";
+            buttonConnection.Text = "Connecting...";
             logger.SetState("State Connecting");
             serialPanel.StartConnectionTimeout(); // no answer in 2 s: the panel closes the port
             // TODO
@@ -483,6 +490,11 @@ namespace DynamiX_HMI
 
             buttonConnection.Text = "Connected: Shock Dyno";
             logger.SetState("State Idle");
+            groupBoxMachine.Text = "Machine Control: Armed";
+            buttonRearm.Enabled = false;
+            buttonTar.Enabled = true;
+            buttonBottomOut.Enabled = true;
+            buttonMachineStart.Enabled = true;
 
             serialController.SendGuiCommand(new CommandPacket(CommandFlags.GUI_abort)); // TODO: doublecheck
             // a lot of functions trigger the GUI_abort to return to idle
@@ -511,6 +523,13 @@ namespace DynamiX_HMI
             logger.SetState("State PANIC");
             logger.SetMessage("PANIC: motor stopped. Fix the cause, press the yellow reset button on the machine, "
                               + "then Stop if the panic doesn't clear by itself");
+
+
+            groupBoxMachine.Text = "Machine Control: Safety Active";
+            buttonRearm.Enabled = true;
+            buttonTar.Enabled = false;
+            buttonBottomOut.Enabled = false;
+            buttonMachineStart.Enabled = false;
         }
 
         private void EnterStateRequesting()
