@@ -47,8 +47,6 @@ namespace DynamiX_HMI.Grapher
             plotTimeF = new PlotControl();
             plotTimeX = new PlotControl();
             plotTimeV = new PlotControl();
-            pageDebug = new TabPage();
-            labelDebug = new Label();
             liveTimer = new System.Windows.Forms.Timer(components);
             tabs.SuspendLayout();
             pageLive.SuspendLayout();
@@ -58,7 +56,6 @@ namespace DynamiX_HMI.Grapher
             pagePeak.SuspendLayout();
             pageTime.SuspendLayout();
             tableLayoutTime.SuspendLayout();
-            pageDebug.SuspendLayout();
             SuspendLayout();
             //
             // tabs
@@ -68,7 +65,6 @@ namespace DynamiX_HMI.Grapher
             tabs.Controls.Add(pageForceSpeed);
             tabs.Controls.Add(pagePeak);
             tabs.Controls.Add(pageTime);
-            tabs.Controls.Add(pageDebug);
             tabs.Dock = DockStyle.Fill;
             tabs.Location = new Point(0, 0);
             tabs.Name = "tabs";
@@ -246,26 +242,6 @@ namespace DynamiX_HMI.Grapher
             plotTimeV.Size = new Size(586, 136);
             plotTimeV.TabIndex = 2;
             //
-            // pageDebug
-            //
-            pageDebug.Controls.Add(labelDebug);
-            pageDebug.Location = new Point(4, 24);
-            pageDebug.Name = "pageDebug";
-            pageDebug.Size = new Size(592, 422);
-            pageDebug.TabIndex = 5;
-            pageDebug.Text = "Debug";
-            pageDebug.UseVisualStyleBackColor = true;
-            //
-            // labelDebug
-            //
-            labelDebug.Dock = DockStyle.Fill;
-            labelDebug.Font = new Font("Consolas", 9F);
-            labelDebug.Location = new Point(0, 0);
-            labelDebug.Name = "labelDebug";
-            labelDebug.Padding = new Padding(6);
-            labelDebug.Size = new Size(592, 422);
-            labelDebug.TabIndex = 0;
-            //
             // liveTimer
             //
             liveTimer.Tick += liveTimer_Tick;
@@ -285,7 +261,6 @@ namespace DynamiX_HMI.Grapher
             pagePeak.ResumeLayout(false);
             pageTime.ResumeLayout(false);
             tableLayoutTime.ResumeLayout(false);
-            pageDebug.ResumeLayout(false);
             ResumeLayout(false);
         }
 
@@ -308,8 +283,6 @@ namespace DynamiX_HMI.Grapher
         private PlotControl plotTimeF;
         private PlotControl plotTimeX;
         private PlotControl plotTimeV;
-        private TabPage pageDebug;
-        private Label labelDebug;
         private System.Windows.Forms.Timer liveTimer;
     }
 }

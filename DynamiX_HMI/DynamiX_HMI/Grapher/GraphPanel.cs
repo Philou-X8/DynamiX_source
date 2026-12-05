@@ -12,7 +12,6 @@ namespace DynamiX_HMI.Grapher
     ///   Force/Speed force over speed (the average cycle of each shown speed)
     ///   Peak        force at peak speed against peak speed, one line per run
     ///   Time        the whole first shown run against time: force, position and speed
-    ///   Debug       the last points as text
     /// Every plot zooms with the wheel or a box, pans with the right button, and shows the nearest point on hover.
     /// </summary>
     public partial class GraphPanel : UserControl
@@ -54,11 +53,6 @@ namespace DynamiX_HMI.Grapher
             plotLiveX.XLabel = "Time (s)";
             plotLiveX.YLabel = "Position (" + Units.LengthUnit(u) + ")";
             RefreshLive(true);
-        }
-
-        public void SetDebugText(string text)
-        {
-            labelDebug.Text = text;
         }
 
         // ------------------------------------------------------------------ Live tab
