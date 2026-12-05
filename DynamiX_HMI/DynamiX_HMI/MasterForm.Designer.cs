@@ -76,10 +76,10 @@
             runPanel1 = new DynamiX_HMI.Grapher.RunPanel();
             groupBoxProject = new GroupBox();
             tableLayoutPanelProject = new TableLayoutPanel();
-            buttonProjectNew = new Button();
-            textBoxProject = new TextBox();
             buttonProjectLoad = new Button();
             buttonProjectBrowse = new Button();
+            textBoxProject = new TextBox();
+            buttonProjectNew = new Button();
             leftGridLayout.SuspendLayout();
             groupBoxMachine.SuspendLayout();
             tableLayoutPanel1.SuspendLayout();
@@ -281,6 +281,7 @@
             // mainSplitContainerLeft
             // 
             mainSplitContainerLeft.Dock = DockStyle.Fill;
+            mainSplitContainerLeft.FixedPanel = FixedPanel.Panel1;
             mainSplitContainerLeft.Location = new Point(0, 0);
             mainSplitContainerLeft.Name = "mainSplitContainerLeft";
             // 
@@ -299,6 +300,7 @@
             // mainSplitContainerRight
             // 
             mainSplitContainerRight.Dock = DockStyle.Fill;
+            mainSplitContainerRight.FixedPanel = FixedPanel.Panel2;
             mainSplitContainerRight.Location = new Point(0, 0);
             mainSplitContainerRight.Name = "mainSplitContainerRight";
             // 
@@ -750,28 +752,6 @@
             tableLayoutPanelProject.Size = new Size(247, 72);
             tableLayoutPanelProject.TabIndex = 5;
             // 
-            // buttonProjectNew
-            // 
-            tableLayoutPanelProject.SetColumnSpan(buttonProjectNew, 2);
-            buttonProjectNew.Dock = DockStyle.Fill;
-            buttonProjectNew.Location = new Point(3, 39);
-            buttonProjectNew.Name = "buttonProjectNew";
-            buttonProjectNew.Size = new Size(117, 30);
-            buttonProjectNew.TabIndex = 3;
-            buttonProjectNew.Text = "New Project";
-            buttonProjectNew.UseVisualStyleBackColor = true;
-            buttonProjectNew.Click += buttonProjectNew_Click;
-            // 
-            // textBoxProject
-            // 
-            textBoxProject.Anchor = AnchorStyles.Left | AnchorStyles.Right;
-            tableLayoutPanelProject.SetColumnSpan(textBoxProject, 3);
-            textBoxProject.Location = new Point(3, 6);
-            textBoxProject.Name = "textBoxProject";
-            textBoxProject.ReadOnly = true;
-            textBoxProject.Size = new Size(206, 23);
-            textBoxProject.TabIndex = 1;
-            // 
             // buttonProjectLoad
             // 
             tableLayoutPanelProject.SetColumnSpan(buttonProjectLoad, 2);
@@ -795,6 +775,28 @@
             buttonProjectBrowse.Text = "...";
             buttonProjectBrowse.UseVisualStyleBackColor = true;
             buttonProjectBrowse.Click += buttonProjectLoad_Click;
+            // 
+            // textBoxProject
+            // 
+            textBoxProject.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+            tableLayoutPanelProject.SetColumnSpan(textBoxProject, 3);
+            textBoxProject.Location = new Point(3, 6);
+            textBoxProject.Name = "textBoxProject";
+            textBoxProject.ReadOnly = true;
+            textBoxProject.Size = new Size(206, 23);
+            textBoxProject.TabIndex = 1;
+            // 
+            // buttonProjectNew
+            // 
+            tableLayoutPanelProject.SetColumnSpan(buttonProjectNew, 2);
+            buttonProjectNew.Dock = DockStyle.Fill;
+            buttonProjectNew.Location = new Point(3, 39);
+            buttonProjectNew.Name = "buttonProjectNew";
+            buttonProjectNew.Size = new Size(117, 30);
+            buttonProjectNew.TabIndex = 3;
+            buttonProjectNew.Text = "New Project";
+            buttonProjectNew.UseVisualStyleBackColor = true;
+            buttonProjectNew.Click += buttonProjectNew_Click;
             // 
             // MasterForm
             // 

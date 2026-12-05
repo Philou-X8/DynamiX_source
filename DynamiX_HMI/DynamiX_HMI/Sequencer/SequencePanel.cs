@@ -12,13 +12,13 @@ namespace DynamiX_HMI.Sequencer
     ///   | speed | speed unit | duration | duration unit | remove |
     /// Speed units: mm/s (default), m/s, drive Hz, yoke RPM. Duration units: cycles (default), seconds.
     /// Type in the empty row at the bottom (or press Add) to add a step: it takes the units and the duration of the
-    /// row above, 5 cycles at first. A row that can't be used is shaded and its tooltip says why.
+    /// row above, 3 cycles at first. A row that can't be used is shaded and its tooltip says why.
     /// A speed in mm/s or m/s needs the stroke, which comes from the last bottom out or run calibration (UpdateStroke).
     /// </summary>
     public partial class SequencePanel : UserControl
     {
         private const string DefaultSpeedUnit = "mm/s";
-        private const string DefaultDuration = "5";
+        private const string DefaultDuration = "3";
         private const string DefaultDurationUnit = "cycles";
         private const string FileHeader = "# DynamiX test sequence: speed, speed unit, duration, duration unit";
 

@@ -101,8 +101,10 @@ namespace DynamiX_HMI
             optionPanel1.Visible = false;
             rightGridLayout.RowStyles[1].Height = 0;
             optionPanel1.SettingsChanged += OnSettingsChanged;
-            mainSplitContainerRight.SplitterDistance = Math.Max(200, mainSplitContainerRight.Width - 340); // room for the run list
-            mainSplitContainerLeft.SplitterDistance = Math.Max(mainSplitContainerLeft.Panel1MinSize, 345); // room for the sequence table
+
+            // auto-resize left and right panels to fit content
+            //mainSplitContainerRight.SplitterDistance = Math.Max(200, mainSplitContainerRight.Width - 340); // room for the run list
+            //mainSplitContainerLeft.SplitterDistance = Math.Max(mainSplitContainerLeft.Panel1MinSize, 345); // room for the sequence table
 
 
 
