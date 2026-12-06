@@ -119,6 +119,18 @@ constexpr uint32_t ADC_CONVERSION_TIMEOUT_MS = 10;
 constexpr uint32_t ADC_MAX_FAILURES = 20;
 constexpr uint32_t ADC_RETRY_MS = 2000;  // wait between two start-up attempts
 
+// The ADC's registers are read back this often and compared with what was
+// written at start-up (data rate, status, I/O, calibration). A chip that lost
+// them (power dip, noise on the SPI lines) converts at the wrong rate and hands
+// out results with bytes from two different conversions. The check also runs
+// when the machine leaves Idle. Repairing takes well under a millisecond; a
+// repair during a run, calibration or bottom out is a safety stop, because the
+// data since the glitch is bad.
+constexpr uint32_t ADC_CHECK_PERIOD_MS = 100;
+// At most one "recovered" message to the GUI per this long, so a failing ADC
+// board can't flood the log.
+constexpr uint32_t ADC_RECOVERY_REPORT_MS = 1000;
+
 // --- Load cell sign ---------------------------------------------------------------
 // true: the force is negated as soon as it is read, so compressing the shock
 // gives a positive force. Everything after the ADC (failsafe, live data,

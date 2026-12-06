@@ -45,6 +45,7 @@ enum class FaultReason : uint8_t {
     ForceFailsafe,    // the load cell reads over the limit
     StrokeNotFound,   // calibration / bottom out couldn't find the stroke
     SafetyCircuit,    // the drive's ready relay opened: e-stop, door, or a drive fault
+    AdcFault,         // the ADC lost its configuration while the machine was measuring
 };
 
 // Most steps a run can have; a longer run request is refused.
@@ -68,6 +69,18 @@ public:
     // Called every main loop iteration with the drive's ready relay (pin
     // DRIVE_READY): true = pin at DRIVE_READY_LEVEL = safety circuit closed, drive ready.
     void onSafetyInput(bool ready, uint32_t nowMs);
+
+    // The sensor task found the ADC's registers wrong and wrote them back. Called by
+    // the main loop for each repair. Idle, Armed or Panic: the GUI is told, no action
+    // needed. Calibration, Operating or BottomOut: the data since the glitch is bad,
+    // so it's a safety stop. 'requested' repairs (found by the check asked for by
+    // takeAdcCheckRequest) never stop anything: the action has only just begun.
+    void onAdcRecovered(const AdcRecovery& recovery, uint32_t nowMs);
+
+    // True once after the machine left Idle (run request, bottom out): the main
+    // loop then asks the sensor task for a register check, so a chip that
+    // glitched while the machine rested is repaired before anything is measured.
+    bool takeAdcCheckRequest();
 
     // Newest temperature (0.01 degC, 0 = unknown), for the live data. Called
     // every main loop iteration.
@@ -175,6 +188,9 @@ private:
 
     State state_ = State::Idle;
     bool rebootRequested_ = false;
+    bool adcCheckRequested_ = false;
+    uint32_t adcReportedMs_ = 0;       // when the GUI was last told about an ADC repair
+    bool adcReported_ = false;
 
     // --- Safety circuit
     enum class Safety : uint8_t { Unknown, Open, Closed };

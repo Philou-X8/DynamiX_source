@@ -1573,6 +1573,127 @@ TEST(debug_buttons_in_idle) {
     CHECK(sim.sm.rebootRequested());
 }
 
+// --- ADC register repairs -----------------------------------------------------------
+
+// What the sensor task queues after it wrote the ADC's registers back: here the
+// chip was found at its power-on data rate (0xF0).
+static AdcRecovery adcRepair(uint32_t count, bool requested = false) {
+    AdcRecovery r{};
+    r.count = count;
+    r.requested = requested;
+    r.found[3] = 0xF0;
+    return r;
+}
+
+TEST(adc_repair_while_idle_is_only_reported) {
+    Sim sim;
+    sim.run(200);
+    sim.sm.onAdcRecovered(adcRepair(1), sim.nowMs);
+    CHECK(sim.sm.state() == State::Idle);
+    CHECK(sim.count(Cmd::ESP_emergency) == 0);
+    CHECK(sim.anyText(Cmd::ESP_error, "No action needed, system recovered"));
+    CHECK(sim.anyText(Cmd::ESP_debug, "repair 1"));
+    CHECK(sim.anyText(Cmd::ESP_debug, "drate F0"));
+}
+
+TEST(adc_repair_while_armed_is_only_reported) {
+    Sim sim;
+    sim.run(200);
+    sim.command(Cmd::GUI_run_request, {1});
+    CHECK(sim.sm.state() == State::Armed);
+    sim.sm.onAdcRecovered(adcRepair(1), sim.nowMs);
+    CHECK(sim.sm.state() == State::Armed);
+    CHECK(sim.count(Cmd::ESP_emergency) == 0);
+    CHECK(sim.anyText(Cmd::ESP_error, "No action needed"));
+}
+
+TEST(adc_repair_during_a_run_is_a_safety_stop) {
+    auto sim = bottomedOutSim();
+    sim->startRun({{10.0, 20}});
+    sim->run(2000);
+    CHECK(sim->sm.state() == State::Operating);
+    sim->sm.onAdcRecovered(adcRepair(1), sim->nowMs);
+    CHECK(sim->sm.state() == State::Panic);
+    CHECK(sim->anyText(Cmd::ESP_error, "Please restart your last action"));
+    CHECK(!sim->anyText(Cmd::ESP_error, "No action needed"));
+    CHECK(sim->count(Cmd::ESP_emergency) >= 1);
+    sim->run(200);
+    CHECK(!sim->m.running);
+    // the operator clears it like any other software stop
+    sim->command(Cmd::GUI_rearm);
+    CHECK(sim->sm.state() == State::Idle);
+}
+
+TEST(adc_repair_during_calibration_and_bottom_out_is_a_safety_stop) {
+    {
+        Sim sim;
+        sim.run(200);
+        sim.command(Cmd::GUI_run_request, {1});
+        sim.command(Cmd::GUI_calibrate);
+        CHECK(sim.sm.state() == State::Calibration);
+        sim.sm.onAdcRecovered(adcRepair(1), sim.nowMs);
+        CHECK(sim.sm.state() == State::Panic);
+        CHECK(sim.count(Cmd::ESP_run_denied) >= 1); // the GUI is waiting for the calibration
+    }
+    {
+        Sim sim;
+        sim.run(200);
+        sim.command(Cmd::GUI_bottom_out);
+        sim.run(600); // the check asked for when it started is long done
+        CHECK(sim.sm.state() == State::BottomOut);
+        sim.sm.onAdcRecovered(adcRepair(1), sim.nowMs);
+        CHECK(sim.sm.state() == State::Panic);
+        CHECK(sim.anyText(Cmd::ESP_error, "Please restart your last action"));
+    }
+}
+
+TEST(adc_check_is_asked_for_when_leaving_idle) {
+    Sim sim;
+    sim.run(200);
+    CHECK(!sim.sm.takeAdcCheckRequest());
+    sim.command(Cmd::GUI_run_request, {1});
+    CHECK(sim.sm.takeAdcCheckRequest());
+    CHECK(!sim.sm.takeAdcCheckRequest()); // once
+    sim.command(Cmd::GUI_abort);
+    sim.command(Cmd::GUI_bottom_out);
+    CHECK(sim.sm.takeAdcCheckRequest());
+    // a refused request asks for nothing
+    sim.command(Cmd::GUI_run_request, {1}); // the machine is busy
+    CHECK(!sim.sm.takeAdcCheckRequest());
+}
+
+TEST(adc_repair_found_by_the_check_at_the_start_carries_on) {
+    Sim sim;
+    sim.run(200);
+    sim.command(Cmd::GUI_bottom_out);
+    CHECK(sim.sm.takeAdcCheckRequest());
+    sim.sm.onAdcRecovered(adcRepair(1, true), sim.nowMs); // the answer, a couple of ms later
+    CHECK(sim.sm.state() == State::BottomOut);
+    CHECK(sim.count(Cmd::ESP_emergency) == 0);
+    CHECK(sim.anyText(Cmd::ESP_error, "No action needed"));
+    sim.run(200);
+    CHECK(sim.sm.state() == State::BottomOut);
+}
+
+TEST(adc_repairs_are_reported_once_per_second) {
+    Sim sim;
+    sim.run(200);
+    sim.sm.onAdcRecovered(adcRepair(1), sim.nowMs);
+    sim.run(100);
+    sim.sm.onAdcRecovered(adcRepair(2), sim.nowMs);
+    sim.run(100);
+    sim.sm.onAdcRecovered(adcRepair(3), sim.nowMs);
+    int errors = 0;
+    for (const auto& e : g_guiEvents)
+        errors += e.kind == GuiEvent::Command && e.flag == Cmd::ESP_error &&
+                  e.text().find("No action needed") != std::string::npos;
+    CHECK(errors == 1);
+    sim.run(1000);
+    sim.sm.onAdcRecovered(adcRepair(4), sim.nowMs);
+    CHECK(sim.anyText(Cmd::ESP_debug, "repair 4"));
+    CHECK(sim.count(Cmd::ESP_error) == 2);
+}
+
 int main() {
     for (const auto& t : tests()) {
         g_test = t.name;

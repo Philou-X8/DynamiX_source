@@ -22,6 +22,7 @@ const char* faultName(FaultReason reason) {
         case FaultReason::ForceFailsafe:    return "excessive force";
         case FaultReason::StrokeNotFound:   return "stroke not found";
         case FaultReason::SafetyCircuit:    return "safety circuit triggered";
+        case FaultReason::AdcFault:         return "internal measurement error";
     }
     return "unknown";
 }
@@ -130,6 +131,32 @@ void StateMachine::handleCommand(const Command& command, uint32_t nowMs) {
     }
 }
 
+bool StateMachine::takeAdcCheckRequest() {
+    const bool requested = adcCheckRequested_;
+    adcCheckRequested_ = false;
+    return requested;
+}
+
+void StateMachine::onAdcRecovered(const AdcRecovery& recovery, uint32_t nowMs) {
+    if (inMotionState() && !recovery.requested) {
+        enterPanic(FaultReason::AdcFault);
+    }
+    // A failing ADC board can repair itself many times a second: tell the GUI once per period.
+    if (adcReported_ && nowMs - adcReportedMs_ < ADC_RECOVERY_REPORT_MS) {
+        return;
+    }
+    adcReported_ = true;
+    adcReportedMs_ = nowMs;
+    if (state_ != State::Panic) { // a safety stop already said it
+        report(Cmd::ESP_error, "Internal error detected, recent measurements might be incorrect. "
+                               "No action needed, system recovered.");
+    }
+    const uint8_t* r = recovery.found;
+    report(Cmd::ESP_debug, "ADC registers were wrong (repair %lu): status %02X mux %02X adcon %02X drate %02X io %02X "
+                           "offset %02X%02X%02X gain %02X%02X%02X",
+           (unsigned long)recovery.count, r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], r[9], r[10]);
+}
+
 void StateMachine::onSample(const SensorSample& sample, uint32_t nowMs) {
     haveSample_ = true;
     lastSampleMs_ = nowMs;
@@ -215,6 +242,7 @@ void StateMachine::onRunRequest(const Command& command, uint32_t nowMs) {
     stepsReceived_ = 0;
     state_ = State::Armed;
     armedSinceMs_ = nowMs;
+    adcCheckRequested_ = true;
     gui_->send(Cmd::ESP_run_accepted);
 }
 
@@ -334,6 +362,7 @@ void StateMachine::onBottomOutRequest(uint32_t nowMs) {
         gui_->send(Cmd::ESP_run_denied);
         return;
     }
+    adcCheckRequested_ = true;
     enterMotionState(State::BottomOut, nowMs);
     report(Cmd::ESP_message, "Bottom out: looking for the stroke");
     startStrokeSearchMotion(nowMs);
@@ -893,7 +922,9 @@ void StateMachine::enterPanic(FaultReason reason, const char* fmt, ...) {
         vsnprintf(detail, sizeof(detail), fmt, args);
         va_end(args);
     }
-    if (reason == FaultReason::SafetyCircuit) {
+    if (reason == FaultReason::AdcFault) {
+        report(Cmd::ESP_error, "Internal measurement error, the data may be invalid. Please restart your last action.");
+    } else if (reason == FaultReason::SafetyCircuit) {
         report(Cmd::ESP_error, "Safety circuit triggered%s%s%s", detail[0] != '\0' ? " (" : "", detail,
                detail[0] != '\0' ? ")" : "");
     } else if (detail[0] != '\0') {
