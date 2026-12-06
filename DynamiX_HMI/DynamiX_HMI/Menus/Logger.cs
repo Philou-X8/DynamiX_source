@@ -66,7 +66,7 @@ namespace DynamiX_HMI.Menus
 
         public void SetState(string txt)
         {
-            stateLabel.Text = txt;
+            stateLabel.Text = "State:\n" + txt;
         }
 
         public void ToggleVilisbity(LogLevel level, bool visibility)

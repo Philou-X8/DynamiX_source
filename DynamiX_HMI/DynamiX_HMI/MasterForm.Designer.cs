@@ -28,6 +28,8 @@
         /// </summary>
         private void InitializeComponent()
         {
+            components = new System.ComponentModel.Container();
+            toolTip = new ToolTip(components);
             System.ComponentModel.ComponentResourceManager resources = new System.ComponentModel.ComponentResourceManager(typeof(MasterForm));
             graphPanel1 = new DynamiX_HMI.Grapher.GraphPanel();
             richTextBoxMessages = new RichTextBox();
@@ -126,6 +128,7 @@
             richTextBoxMessages.TabIndex = 3;
             richTextBoxMessages.TabStop = false;
             richTextBoxMessages.Text = "";
+            toolTip.SetToolTip(richTextBoxMessages, "Machine logs, newest on top");
             // 
             // buttonConnection
             // 
@@ -135,6 +138,7 @@
             buttonConnection.Size = new Size(242, 34);
             buttonConnection.TabIndex = 2;
             buttonConnection.Text = "Not Connected";
+            toolTip.SetToolTip(buttonConnection, "Choose the machine's port and connect");
             buttonConnection.UseVisualStyleBackColor = true;
             buttonConnection.Click += ButtonConnection_Click;
             // 
@@ -211,6 +215,7 @@
             buttonRearm.Size = new Size(72, 51);
             buttonRearm.TabIndex = 5;
             buttonRearm.Text = "Rearm";
+            toolTip.SetToolTip(buttonRearm, "Clear safety stop and errors, rearm the machine");
             buttonRearm.UseVisualStyleBackColor = true;
             buttonRearm.Click += buttonRearm_Click;
             // 
@@ -223,6 +228,7 @@
             buttonMachineStop.Size = new Size(230, 52);
             buttonMachineStop.TabIndex = 2;
             buttonMachineStop.Text = "Abort";
+            toolTip.SetToolTip(buttonMachineStop, "Stop the motor and end the run");
             buttonMachineStop.UseVisualStyleBackColor = true;
             buttonMachineStop.Click += buttonMachineStop_Click;
             // 
@@ -235,6 +241,7 @@
             buttonMachineStart.Size = new Size(230, 51);
             buttonMachineStart.TabIndex = 0;
             buttonMachineStart.Text = "Start Run";
+            toolTip.SetToolTip(buttonMachineStart, "Run the sequence");
             buttonMachineStart.UseVisualStyleBackColor = true;
             buttonMachineStart.Click += buttonMachineStart_Click;
             // 
@@ -246,6 +253,7 @@
             buttonBottomOut.Size = new Size(74, 51);
             buttonBottomOut.TabIndex = 4;
             buttonBottomOut.Text = "Bottom Out";
+            toolTip.SetToolTip(buttonBottomOut, "Move the yoke to the bottom");
             buttonBottomOut.UseVisualStyleBackColor = true;
             buttonBottomOut.Click += buttonBottomOut_Click;
             // 
@@ -257,6 +265,7 @@
             buttonTar.Size = new Size(72, 51);
             buttonTar.TabIndex = 3;
             buttonTar.Text = "TAR";
+            toolTip.SetToolTip(buttonTar, "Use the current force as zero");
             buttonTar.UseVisualStyleBackColor = true;
             buttonTar.Click += buttonTar_Click;
             // 
@@ -393,6 +402,7 @@
             labelForceMaxVal.Size = new Size(23, 20);
             labelForceMaxVal.TabIndex = 19;
             labelForceMaxVal.Text = "??";
+            toolTip.SetToolTip(labelForceMaxVal, "Force at the top of the stroke");
             // 
             // labelForceMinVal
             // 
@@ -404,6 +414,7 @@
             labelForceMinVal.Size = new Size(23, 20);
             labelForceMinVal.TabIndex = 18;
             labelForceMinVal.Text = "??";
+            toolTip.SetToolTip(labelForceMinVal, "Force at the bottom of the stroke");
             // 
             // labelForceMin
             // 
@@ -416,6 +427,7 @@
             labelForceMin.Size = new Size(43, 20);
             labelForceMin.TabIndex = 16;
             labelForceMin.Text = "F Bot:";
+            toolTip.SetToolTip(labelForceMin, "Force at the bottom of the stroke");
             labelForceMin.TextAlign = ContentAlignment.TopRight;
             // 
             // labelPosMax
@@ -429,6 +441,7 @@
             labelPosMax.Size = new Size(58, 20);
             labelPosMax.TabIndex = 13;
             labelPosMax.Text = "Top:";
+            toolTip.SetToolTip(labelPosMax, "Top of the stroke");
             labelPosMax.TextAlign = ContentAlignment.TopRight;
             // 
             // labelPosMin
@@ -442,6 +455,7 @@
             labelPosMin.Size = new Size(58, 20);
             labelPosMin.TabIndex = 12;
             labelPosMin.Text = "Bottom:";
+            toolTip.SetToolTip(labelPosMin, "Bottom of the stroke");
             labelPosMin.TextAlign = ContentAlignment.TopRight;
             // 
             // labelForce
@@ -455,6 +469,7 @@
             labelForce.Size = new Size(58, 20);
             labelForce.TabIndex = 11;
             labelForce.Text = "Force:";
+            toolTip.SetToolTip(labelForce, "Force on the load cell now");
             labelForce.TextAlign = ContentAlignment.TopRight;
             // 
             // labelStrokeVal
@@ -468,6 +483,7 @@
             labelStrokeVal.Size = new Size(58, 20);
             labelStrokeVal.TabIndex = 10;
             labelStrokeVal.Text = "??";
+            toolTip.SetToolTip(labelStrokeVal, "Stroke length");
             // 
             // labelStroke
             // 
@@ -480,6 +496,7 @@
             labelStroke.Size = new Size(58, 20);
             labelStroke.TabIndex = 9;
             labelStroke.Text = "Stroke:";
+            toolTip.SetToolTip(labelStroke, "Stroke length");
             labelStroke.TextAlign = ContentAlignment.TopRight;
             // 
             // labelPosVal
@@ -493,6 +510,7 @@
             labelPosVal.Size = new Size(58, 20);
             labelPosVal.TabIndex = 8;
             labelPosVal.Text = "??";
+            toolTip.SetToolTip(labelPosVal, "Current position");
             // 
             // labelPosMinVal
             // 
@@ -505,6 +523,7 @@
             labelPosMinVal.Size = new Size(58, 20);
             labelPosMinVal.TabIndex = 3;
             labelPosMinVal.Text = "??";
+            toolTip.SetToolTip(labelPosMinVal, "Bottom of the stroke");
             // 
             // labelForceVal
             // 
@@ -517,6 +536,7 @@
             labelForceVal.Size = new Size(58, 20);
             labelForceVal.TabIndex = 6;
             labelForceVal.Text = "??";
+            toolTip.SetToolTip(labelForceVal, "Force on the load cell now");
             // 
             // labelPosMaxVal
             // 
@@ -529,6 +549,7 @@
             labelPosMaxVal.Size = new Size(58, 20);
             labelPosMaxVal.TabIndex = 4;
             labelPosMaxVal.Text = "??";
+            toolTip.SetToolTip(labelPosMaxVal, "Top of the stroke");
             // 
             // labelPosition
             // 
@@ -541,6 +562,7 @@
             labelPosition.Size = new Size(58, 20);
             labelPosition.TabIndex = 7;
             labelPosition.Text = "Position:";
+            toolTip.SetToolTip(labelPosition, "Current position");
             labelPosition.TextAlign = ContentAlignment.TopRight;
             // 
             // labelTempVal
@@ -553,6 +575,7 @@
             labelTempVal.Size = new Size(23, 20);
             labelTempVal.TabIndex = 15;
             labelTempVal.Text = "??";
+            toolTip.SetToolTip(labelTempVal, "Temperature");
             // 
             // labelTemp
             // 
@@ -565,6 +588,7 @@
             labelTemp.Size = new Size(45, 20);
             labelTemp.TabIndex = 14;
             labelTemp.Text = "Temp:";
+            toolTip.SetToolTip(labelTemp, "Temperature");
             labelTemp.TextAlign = ContentAlignment.TopRight;
             // 
             // labelForceMax
@@ -578,6 +602,7 @@
             labelForceMax.Size = new Size(44, 20);
             labelForceMax.TabIndex = 17;
             labelForceMax.Text = "F Top:";
+            toolTip.SetToolTip(labelForceMax, "Force at the top of the stroke");
             labelForceMax.TextAlign = ContentAlignment.TopRight;
             // 
             // tableLayoutPanel2
@@ -610,6 +635,7 @@
             checkBoxError.Size = new Size(51, 19);
             checkBoxError.TabIndex = 4;
             checkBoxError.Text = "Error";
+            toolTip.SetToolTip(checkBoxError, "Show errors");
             checkBoxError.UseVisualStyleBackColor = true;
             checkBoxError.CheckedChanged += checkBoxError_CheckedChanged;
             // 
@@ -623,6 +649,7 @@
             checkBoxMessage.Size = new Size(72, 19);
             checkBoxMessage.TabIndex = 5;
             checkBoxMessage.Text = "Message";
+            toolTip.SetToolTip(checkBoxMessage, "Show messages");
             checkBoxMessage.UseVisualStyleBackColor = true;
             checkBoxMessage.CheckedChanged += checkBoxMessage_CheckedChanged;
             // 
@@ -634,6 +661,7 @@
             checkBoxDebug.Size = new Size(61, 19);
             checkBoxDebug.TabIndex = 6;
             checkBoxDebug.Text = "Debug";
+            toolTip.SetToolTip(checkBoxDebug, "Show debug messages");
             checkBoxDebug.UseVisualStyleBackColor = true;
             checkBoxDebug.CheckedChanged += checkBoxDebug_CheckedChanged;
             // 
@@ -684,6 +712,7 @@
             labelStatus.Size = new Size(32, 15);
             labelStatus.TabIndex = 1;
             labelStatus.Text = "state";
+            toolTip.SetToolTip(labelStatus, "Current operation mode of the machine");
             // 
             // buttonOptions
             // 
@@ -693,6 +722,7 @@
             buttonOptions.Size = new Size(112, 34);
             buttonOptions.TabIndex = 2;
             buttonOptions.Text = "Options";
+            toolTip.SetToolTip(buttonOptions, "Switch between the graphs and the options");
             buttonOptions.UseVisualStyleBackColor = true;
             buttonOptions.Click += buttonOptions_Click;
             // 
@@ -703,6 +733,7 @@
             buttonSleep.Name = "buttonSleep";
             buttonSleep.Size = new Size(19, 34);
             buttonSleep.TabIndex = 3;
+            toolTip.SetToolTip(buttonSleep, "Start the screensaver");
             buttonSleep.UseVisualStyleBackColor = true;
             buttonSleep.Click += buttonSleep_Click;
             // 
@@ -762,6 +793,7 @@
             buttonProjectLoad.Size = new Size(118, 30);
             buttonProjectLoad.TabIndex = 4;
             buttonProjectLoad.Text = "Load Project";
+            toolTip.SetToolTip(buttonProjectLoad, "Open an existing project");
             buttonProjectLoad.UseVisualStyleBackColor = true;
             buttonProjectLoad.Click += buttonProjectLoad_Click;
             // 
@@ -774,6 +806,7 @@
             buttonProjectBrowse.Size = new Size(32, 30);
             buttonProjectBrowse.TabIndex = 2;
             buttonProjectBrowse.Text = "...";
+            toolTip.SetToolTip(buttonProjectBrowse, "Open an existing project");
             buttonProjectBrowse.UseVisualStyleBackColor = true;
             buttonProjectBrowse.Click += buttonProjectLoad_Click;
             // 
@@ -796,6 +829,7 @@
             buttonProjectNew.Size = new Size(117, 30);
             buttonProjectNew.TabIndex = 3;
             buttonProjectNew.Text = "New Project";
+            toolTip.SetToolTip(buttonProjectNew, "Create a new project");
             buttonProjectNew.UseVisualStyleBackColor = true;
             buttonProjectNew.Click += buttonProjectNew_Click;
             // 
@@ -888,5 +922,6 @@
         private Button buttonSleep;
         private Button buttonBottomOut;
         private Button buttonRearm;
+        private ToolTip toolTip;
     }
 }

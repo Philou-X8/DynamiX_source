@@ -29,6 +29,8 @@ namespace DynamiX_HMI.Menus
         /// </summary>
         private void InitializeComponent()
         {
+            components = new System.ComponentModel.Container();
+            toolTip = new ToolTip(components);
             layoutMain = new TableLayoutPanel();
             tabs = new TabControl();
             pageSettings = new TabPage();
@@ -260,6 +262,7 @@ namespace DynamiX_HMI.Menus
             buttonZeroForce.Size = new Size(215, 25);
             buttonZeroForce.TabIndex = 1;
             buttonZeroForce.Text = "Zero force (nothing on the load cell)";
+            toolTip.SetToolTip(buttonZeroForce, "Set the current reading as zero force");
             buttonZeroForce.UseVisualStyleBackColor = true;
             buttonZeroForce.Click += buttonZeroForce_Click;
             //
@@ -302,6 +305,7 @@ namespace DynamiX_HMI.Menus
             textKnownForce.Size = new Size(70, 23);
             textKnownForce.TabIndex = 1;
             textKnownForce.Text = "100";
+            toolTip.SetToolTip(textKnownForce, "Force of the weight in N");
             //
             // buttonSetGain
             //
@@ -312,6 +316,7 @@ namespace DynamiX_HMI.Menus
             buttonSetGain.Size = new Size(185, 25);
             buttonSetGain.TabIndex = 4;
             buttonSetGain.Text = "Set gain from the known force";
+            toolTip.SetToolTip(buttonSetGain, "Calibrate the force scale with the known force");
             buttonSetGain.UseVisualStyleBackColor = true;
             buttonSetGain.Click += buttonSetGain_Click;
             //
@@ -383,6 +388,7 @@ namespace DynamiX_HMI.Menus
             textPositionA.Size = new Size(70, 23);
             textPositionA.TabIndex = 1;
             textPositionA.Text = "0";
+            toolTip.SetToolTip(textPositionA, "Position of point A in mm");
             //
             // buttonCaptureA
             //
@@ -393,6 +399,7 @@ namespace DynamiX_HMI.Menus
             buttonCaptureA.Size = new Size(74, 29);
             buttonCaptureA.TabIndex = 2;
             buttonCaptureA.Text = "Capture A";
+            toolTip.SetToolTip(buttonCaptureA, "Record the current position as point A");
             buttonCaptureA.UseVisualStyleBackColor = true;
             buttonCaptureA.Click += buttonCaptureA_Click;
             //
@@ -425,6 +432,7 @@ namespace DynamiX_HMI.Menus
             textPositionB.Size = new Size(70, 23);
             textPositionB.TabIndex = 1;
             textPositionB.Text = "25";
+            toolTip.SetToolTip(textPositionB, "Position of point B in mm");
             //
             // buttonCaptureB
             //
@@ -435,6 +443,7 @@ namespace DynamiX_HMI.Menus
             buttonCaptureB.Size = new Size(74, 29);
             buttonCaptureB.TabIndex = 2;
             buttonCaptureB.Text = "Capture B";
+            toolTip.SetToolTip(buttonCaptureB, "Record the current position as point B");
             buttonCaptureB.UseVisualStyleBackColor = true;
             buttonCaptureB.Click += buttonCaptureB_Click;
             //
@@ -505,6 +514,7 @@ namespace DynamiX_HMI.Menus
             buttonSendLimit.Size = new Size(160, 25);
             buttonSendLimit.TabIndex = 0;
             buttonSendLimit.Text = "Send the force limit again";
+            toolTip.SetToolTip(buttonSendLimit, "Send the force limit to the machine again");
             buttonSendLimit.UseVisualStyleBackColor = true;
             buttonSendLimit.Click += buttonSendLimit_Click;
             //
@@ -517,6 +527,7 @@ namespace DynamiX_HMI.Menus
             buttonReboot.Size = new Size(120, 25);
             buttonReboot.TabIndex = 1;
             buttonReboot.Text = "Reboot the ESP32";
+            toolTip.SetToolTip(buttonReboot, "Restart the machine's controller");
             buttonReboot.UseVisualStyleBackColor = true;
             buttonReboot.Click += buttonReboot_Click;
             //
@@ -556,6 +567,7 @@ namespace DynamiX_HMI.Menus
             buttonOpenFolder.Size = new Size(140, 25);
             buttonOpenFolder.TabIndex = 0;
             buttonOpenFolder.Text = "Open the data folder";
+            toolTip.SetToolTip(buttonOpenFolder, "Open the data folder");
             buttonOpenFolder.UseVisualStyleBackColor = true;
             buttonOpenFolder.Click += buttonOpenFolder_Click;
             //
@@ -568,6 +580,7 @@ namespace DynamiX_HMI.Menus
             buttonReloadSettings.Size = new Size(150, 25);
             buttonReloadSettings.TabIndex = 1;
             buttonReloadSettings.Text = "Reload the settings file";
+            toolTip.SetToolTip(buttonReloadSettings, "Reload the settings file");
             buttonReloadSettings.UseVisualStyleBackColor = true;
             buttonReloadSettings.Click += buttonReloadSettings_Click;
             //
@@ -580,6 +593,7 @@ namespace DynamiX_HMI.Menus
             buttonResetCalibration.Size = new Size(260, 25);
             buttonResetCalibration.TabIndex = 2;
             buttonResetCalibration.Text = "Reset the sensor calibration to the defaults";
+            toolTip.SetToolTip(buttonResetCalibration, "Restore the default calibration");
             buttonResetCalibration.UseVisualStyleBackColor = true;
             buttonResetCalibration.Click += buttonResetCalibration_Click;
             //
@@ -681,5 +695,6 @@ namespace DynamiX_HMI.Menus
         private Button buttonReloadSettings;
         private Button buttonResetCalibration;
         private Label labelStatus;
+        private ToolTip toolTip;
     }
 }

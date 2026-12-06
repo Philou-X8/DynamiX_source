@@ -28,17 +28,69 @@
         /// </summary>
         private void InitializeComponent()
         {
+            components = new System.ComponentModel.Container();
+            toolTip = new ToolTip(components);
+            comboBoxCom = new ComboBox();
+            buttonConnect = new Button();
+            comboBoxBaud = new ComboBox();
+            buttonDisconnect = new Button();
             layoutGrid = new TableLayoutPanel();
             messageSatus = new Label();
             labelCom = new Label();
             labelStatus = new Label();
-            comboBoxCom = new ComboBox();
             labelBaud = new Label();
-            buttonConnect = new Button();
-            comboBoxBaud = new ComboBox();
-            buttonDisconnect = new Button();
             layoutGrid.SuspendLayout();
             SuspendLayout();
+            // 
+            // comboBoxCom
+            // 
+            comboBoxCom.Dock = DockStyle.Fill;
+            comboBoxCom.DropDownStyle = ComboBoxStyle.DropDownList;
+            comboBoxCom.FormattingEnabled = true;
+            comboBoxCom.Location = new Point(83, 34);
+            comboBoxCom.Name = "comboBoxCom";
+            comboBoxCom.Size = new Size(114, 23);
+            comboBoxCom.TabIndex = 1;
+            toolTip.SetToolTip(comboBoxCom, "Port the machine is plugged into");
+            // 
+            // buttonConnect
+            // 
+            buttonConnect.AutoSize = true;
+            layoutGrid.SetColumnSpan(buttonConnect, 2);
+            buttonConnect.Dock = DockStyle.Fill;
+            buttonConnect.Location = new Point(3, 98);
+            buttonConnect.Name = "buttonConnect";
+            buttonConnect.Size = new Size(194, 26);
+            buttonConnect.TabIndex = 5;
+            buttonConnect.Text = "Connect";
+            toolTip.SetToolTip(buttonConnect, "Connect to the machine");
+            buttonConnect.UseVisualStyleBackColor = true;
+            buttonConnect.Click += ButtonConnect_Click;
+            // 
+            // comboBoxBaud
+            // 
+            comboBoxBaud.Dock = DockStyle.Fill;
+            comboBoxBaud.DropDownStyle = ComboBoxStyle.DropDownList;
+            comboBoxBaud.FormattingEnabled = true;
+            comboBoxBaud.Location = new Point(83, 66);
+            comboBoxBaud.Name = "comboBoxBaud";
+            comboBoxBaud.Size = new Size(114, 23);
+            comboBoxBaud.TabIndex = 2;
+            toolTip.SetToolTip(comboBoxBaud, "Leave at 115200");
+            // 
+            // buttonDisconnect
+            // 
+            buttonDisconnect.AutoSize = true;
+            layoutGrid.SetColumnSpan(buttonDisconnect, 2);
+            buttonDisconnect.Dock = DockStyle.Fill;
+            buttonDisconnect.Location = new Point(3, 130);
+            buttonDisconnect.Name = "buttonDisconnect";
+            buttonDisconnect.Size = new Size(194, 27);
+            buttonDisconnect.TabIndex = 8;
+            buttonDisconnect.Text = "Disconnect";
+            toolTip.SetToolTip(buttonDisconnect, "Disconnect from the machine");
+            buttonDisconnect.UseVisualStyleBackColor = true;
+            buttonDisconnect.Click += ButtonDisconnect_Click;
             // 
             // layoutGrid
             // 
@@ -100,16 +152,6 @@
             labelStatus.Text = "Satus :";
             labelStatus.TextAlign = ContentAlignment.TopRight;
             // 
-            // comboBoxCom
-            // 
-            comboBoxCom.Dock = DockStyle.Fill;
-            comboBoxCom.DropDownStyle = ComboBoxStyle.DropDownList;
-            comboBoxCom.FormattingEnabled = true;
-            comboBoxCom.Location = new Point(83, 34);
-            comboBoxCom.Name = "comboBoxCom";
-            comboBoxCom.Size = new Size(114, 23);
-            comboBoxCom.TabIndex = 1;
-            // 
             // labelBaud
             // 
             labelBaud.AutoSize = true;
@@ -121,42 +163,6 @@
             labelBaud.TabIndex = 6;
             labelBaud.Text = "Baud rate :";
             labelBaud.TextAlign = ContentAlignment.TopRight;
-            // 
-            // buttonConnect
-            // 
-            buttonConnect.AutoSize = true;
-            layoutGrid.SetColumnSpan(buttonConnect, 2);
-            buttonConnect.Dock = DockStyle.Fill;
-            buttonConnect.Location = new Point(3, 98);
-            buttonConnect.Name = "buttonConnect";
-            buttonConnect.Size = new Size(194, 26);
-            buttonConnect.TabIndex = 5;
-            buttonConnect.Text = "Connect";
-            buttonConnect.UseVisualStyleBackColor = true;
-            buttonConnect.Click += ButtonConnect_Click;
-            // 
-            // comboBoxBaud
-            // 
-            comboBoxBaud.Dock = DockStyle.Fill;
-            comboBoxBaud.DropDownStyle = ComboBoxStyle.DropDownList;
-            comboBoxBaud.FormattingEnabled = true;
-            comboBoxBaud.Location = new Point(83, 66);
-            comboBoxBaud.Name = "comboBoxBaud";
-            comboBoxBaud.Size = new Size(114, 23);
-            comboBoxBaud.TabIndex = 2;
-            // 
-            // buttonDisconnect
-            // 
-            buttonDisconnect.AutoSize = true;
-            layoutGrid.SetColumnSpan(buttonDisconnect, 2);
-            buttonDisconnect.Dock = DockStyle.Fill;
-            buttonDisconnect.Location = new Point(3, 130);
-            buttonDisconnect.Name = "buttonDisconnect";
-            buttonDisconnect.Size = new Size(194, 27);
-            buttonDisconnect.TabIndex = 8;
-            buttonDisconnect.Text = "Disconnect";
-            buttonDisconnect.UseVisualStyleBackColor = true;
-            buttonDisconnect.Click += ButtonDisconnect_Click;
             // 
             // SerialPanel
             // 
@@ -182,5 +188,6 @@
         private Label labelBaud;
         private Button buttonConnect;
         private ComboBox comboBoxBaud;
+        private ToolTip toolTip;
     }
 }

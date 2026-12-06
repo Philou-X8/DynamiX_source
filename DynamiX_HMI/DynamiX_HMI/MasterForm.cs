@@ -500,7 +500,7 @@ namespace DynamiX_HMI
             FinishRunIfInProgress();
 
             buttonConnection.Text = "Not Connected";
-            logger.SetState("State Disconnected");
+            logger.SetState("Disconnected");
 
             groupBoxMachine.Text = "Machine Control: Not Connected";
             buttonRearm.Enabled = false;
@@ -524,7 +524,7 @@ namespace DynamiX_HMI
             FinishRunIfInProgress(); // the ESP lost the link in the middle of a run
 
             buttonConnection.Text = "Connecting...";
-            logger.SetState("State Connecting");
+            logger.SetState("Connecting");
             serialPanel.StartConnectionTimeout(); // no answer in 2 s: the panel closes the port
             // TODO
             serialController.SendGuiCommand(new CommandPacket(CommandFlags.GUI_check_connection));
@@ -539,7 +539,7 @@ namespace DynamiX_HMI
             machineConnected = true;
 
             buttonConnection.Text = "Connected: Shock Dyno";
-            logger.SetState("State Idle");
+            logger.SetState("Idle");
             groupBoxMachine.Text = "Machine Control: Armed";
             buttonRearm.Enabled = false;
             buttonTar.Enabled = true;
@@ -560,7 +560,7 @@ namespace DynamiX_HMI
             // Trigger: [Bottom out] button
             // Actions: send the bottom out request to the ESP
             // Transition: Idle on <ESP_bottom_out_data> (done), <ESP_run_denied> (refused) or Stop
-            logger.SetState("State Bottom out");
+            logger.SetState("Bottom out");
             serialController.SendGuiCommand(new CommandPacket(CommandFlags.GUI_bottom_out));
         }
 
@@ -570,7 +570,7 @@ namespace DynamiX_HMI
             // Trigger: <ESP_emergency> (the ESP has already stopped the motor)
             // Actions: tell the user how to get out (the heartbeat goes on: the ESP still needs it), enable Rearm
             // Transition: Idle on <ESP_emergency_clear> (Rearm worked, or the machine's reset button was pressed)
-            logger.SetState("State Safety");
+            logger.SetState("Safety");
             logger.SetMessage("Safety active: the motor is stopped. Deal with the cause (door, e-stop), then press Rearm");
 
 
@@ -587,7 +587,7 @@ namespace DynamiX_HMI
             // Trigger: [Start] button has been clicked
             // Actions: Check wave formats, send run request to ESP
             // Transition: Requesting state
-            logger.SetState("State Requesting");
+            logger.SetState("Requesting");
 
             // ---------- Validating Run Configuration
             // Validate Callibration 
@@ -622,7 +622,7 @@ namespace DynamiX_HMI
 
         private void EnterStateCalibrating()
         {
-            logger.SetState("State Calibrating");
+            logger.SetState("Calibrating");
 
             // The force failsafe is no longer part of it: OptionPanel sends it (GUI_set_failsafe)
             // on each connection and whenever it changes.
@@ -637,7 +637,7 @@ namespace DynamiX_HMI
             // Trigger: <ESP_run_accepted>
             // Actions: set up point reception buffer, set graph to live mode, send wave, send start
             // Transition: AwaitingStart state
-            logger.SetState("State Starting");
+            logger.SetState("Starting");
 
             // The speeds are worked out with the stroke the calibration just measured (SetCalibrationData). A step
             // that can't be run with it (too fast for the drive, ...) stops the run here, before anything moves.
@@ -669,7 +669,7 @@ namespace DynamiX_HMI
             // Trigger: <start_permition> recieved from ESP32
             // Actions: Set graphs to live view mode
             // Transition: Running state
-            logger.SetState("State Running");
+            logger.SetState("Running");
         }
         private void EnterStateFinished()
         {
@@ -677,7 +677,7 @@ namespace DynamiX_HMI
             // Trigger: <run_finished> sent from ESP
             // Actions: Process the run data 
             // Transition: Idle State
-            logger.SetState("State Finished");
+            logger.SetState("Finished");
 
             graphController.FinishRun();
 

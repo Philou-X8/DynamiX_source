@@ -29,9 +29,16 @@ namespace DynamiX_HMI.Sequencer
         /// </summary>
         private void InitializeComponent()
         {
+            components = new System.ComponentModel.Container();
             DataGridViewCellStyle dataGridViewCellStyle1 = new DataGridViewCellStyle();
             DataGridViewCellStyle dataGridViewCellStyle2 = new DataGridViewCellStyle();
             DataGridViewCellStyle dataGridViewCellStyle3 = new DataGridViewCellStyle();
+            toolTip = new ToolTip(components);
+            buttonAdd = new Button();
+            buttonLoad = new Button();
+            buttonSave = new Button();
+            labelRunName = new Label();
+            textBoxRunName = new TextBox();
             gridSequence = new DataGridView();
             columnSpeed = new DataGridViewTextBoxColumn();
             columnSpeedUnit = new DataGridViewComboBoxColumn();
@@ -39,14 +46,67 @@ namespace DynamiX_HMI.Sequencer
             columnDurationUnit = new DataGridViewComboBoxColumn();
             columnRemove = new DataGridViewButtonColumn();
             tableLayoutPanel1 = new TableLayoutPanel();
-            buttonAdd = new Button();
-            buttonLoad = new Button();
-            buttonSave = new Button();
-            labelRunName = new Label();
-            textBoxRunName = new TextBox();
             ((System.ComponentModel.ISupportInitialize)gridSequence).BeginInit();
             tableLayoutPanel1.SuspendLayout();
             SuspendLayout();
+            // 
+            // buttonAdd
+            // 
+            buttonAdd.Dock = DockStyle.Fill;
+            buttonAdd.Location = new Point(3, 183);
+            buttonAdd.Name = "buttonAdd";
+            buttonAdd.Size = new Size(100, 34);
+            buttonAdd.TabIndex = 3;
+            buttonAdd.Text = "Add";
+            toolTip.SetToolTip(buttonAdd, "Add a step");
+            buttonAdd.UseVisualStyleBackColor = true;
+            // 
+            // buttonLoad
+            // 
+            buttonLoad.Dock = DockStyle.Fill;
+            buttonLoad.Location = new Point(109, 183);
+            buttonLoad.Name = "buttonLoad";
+            buttonLoad.Size = new Size(100, 34);
+            buttonLoad.TabIndex = 1;
+            buttonLoad.Text = "Load";
+            toolTip.SetToolTip(buttonLoad, "Load a saved sequence");
+            buttonLoad.UseVisualStyleBackColor = true;
+            buttonLoad.Click += buttonLoad_Click;
+            // 
+            // buttonSave
+            // 
+            buttonSave.Dock = DockStyle.Fill;
+            buttonSave.Location = new Point(215, 183);
+            buttonSave.Name = "buttonSave";
+            buttonSave.Size = new Size(102, 34);
+            buttonSave.TabIndex = 2;
+            buttonSave.Text = "Save";
+            toolTip.SetToolTip(buttonSave, "Save this sequence");
+            buttonSave.UseVisualStyleBackColor = true;
+            buttonSave.Click += buttonSave_Click;
+            // 
+            // labelRunName
+            // 
+            labelRunName.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            labelRunName.AutoSize = true;
+            labelRunName.Location = new Point(31, 3);
+            labelRunName.Margin = new Padding(3);
+            labelRunName.Name = "labelRunName";
+            labelRunName.Padding = new Padding(3);
+            labelRunName.Size = new Size(72, 21);
+            labelRunName.TabIndex = 4;
+            labelRunName.Text = "Run Name:";
+            toolTip.SetToolTip(labelRunName, "Name of the next run");
+            // 
+            // textBoxRunName
+            // 
+            tableLayoutPanel1.SetColumnSpan(textBoxRunName, 2);
+            textBoxRunName.Dock = DockStyle.Fill;
+            textBoxRunName.Location = new Point(109, 3);
+            textBoxRunName.Name = "textBoxRunName";
+            textBoxRunName.Size = new Size(208, 23);
+            textBoxRunName.TabIndex = 5;
+            toolTip.SetToolTip(textBoxRunName, "Name of the next run, or leave empty to use the date and time");
             // 
             // gridSequence
             // 
@@ -107,6 +167,7 @@ namespace DynamiX_HMI.Sequencer
             columnSpeed.MinimumWidth = 46;
             columnSpeed.Name = "columnSpeed";
             columnSpeed.SortMode = DataGridViewColumnSortMode.NotSortable;
+            columnSpeed.ToolTipText = "Target speed of the step";
             // 
             // columnSpeedUnit
             // 
@@ -119,6 +180,7 @@ namespace DynamiX_HMI.Sequencer
             columnSpeedUnit.Items.AddRange(new object[] { "mm/s", "m/s", "drive Hz", "yoke RPM" });
             columnSpeedUnit.MinimumWidth = 66;
             columnSpeedUnit.Name = "columnSpeedUnit";
+            columnSpeedUnit.ToolTipText = "Speed unit";
             // 
             // columnDuration
             // 
@@ -128,6 +190,7 @@ namespace DynamiX_HMI.Sequencer
             columnDuration.MinimumWidth = 40;
             columnDuration.Name = "columnDuration";
             columnDuration.SortMode = DataGridViewColumnSortMode.NotSortable;
+            columnDuration.ToolTipText = "How long the step lasts";
             // 
             // columnDurationUnit
             // 
@@ -140,6 +203,7 @@ namespace DynamiX_HMI.Sequencer
             columnDurationUnit.Items.AddRange(new object[] { "cycles", "seconds" });
             columnDurationUnit.MinimumWidth = 62;
             columnDurationUnit.Name = "columnDurationUnit";
+            columnDurationUnit.ToolTipText = "Duration unit";
             // 
             // columnRemove
             // 
@@ -175,59 +239,6 @@ namespace DynamiX_HMI.Sequencer
             tableLayoutPanel1.Size = new Size(320, 220);
             tableLayoutPanel1.TabIndex = 2;
             // 
-            // buttonAdd
-            // 
-            buttonAdd.Dock = DockStyle.Fill;
-            buttonAdd.Location = new Point(3, 183);
-            buttonAdd.Name = "buttonAdd";
-            buttonAdd.Size = new Size(100, 34);
-            buttonAdd.TabIndex = 3;
-            buttonAdd.Text = "Add";
-            buttonAdd.UseVisualStyleBackColor = true;
-            // 
-            // buttonLoad
-            // 
-            buttonLoad.Dock = DockStyle.Fill;
-            buttonLoad.Location = new Point(109, 183);
-            buttonLoad.Name = "buttonLoad";
-            buttonLoad.Size = new Size(100, 34);
-            buttonLoad.TabIndex = 1;
-            buttonLoad.Text = "Load";
-            buttonLoad.UseVisualStyleBackColor = true;
-            buttonLoad.Click += buttonLoad_Click;
-            // 
-            // buttonSave
-            // 
-            buttonSave.Dock = DockStyle.Fill;
-            buttonSave.Location = new Point(215, 183);
-            buttonSave.Name = "buttonSave";
-            buttonSave.Size = new Size(102, 34);
-            buttonSave.TabIndex = 2;
-            buttonSave.Text = "Save";
-            buttonSave.UseVisualStyleBackColor = true;
-            buttonSave.Click += buttonSave_Click;
-            // 
-            // labelRunName
-            // 
-            labelRunName.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            labelRunName.AutoSize = true;
-            labelRunName.Location = new Point(31, 3);
-            labelRunName.Margin = new Padding(3);
-            labelRunName.Name = "labelRunName";
-            labelRunName.Padding = new Padding(3);
-            labelRunName.Size = new Size(72, 21);
-            labelRunName.TabIndex = 4;
-            labelRunName.Text = "Run Name:";
-            // 
-            // textBoxRunName
-            // 
-            tableLayoutPanel1.SetColumnSpan(textBoxRunName, 2);
-            textBoxRunName.Dock = DockStyle.Fill;
-            textBoxRunName.Location = new Point(109, 3);
-            textBoxRunName.Name = "textBoxRunName";
-            textBoxRunName.Size = new Size(208, 23);
-            textBoxRunName.TabIndex = 5;
-            // 
             // SequencePanel
             // 
             AutoScaleDimensions = new SizeF(7F, 15F);
@@ -254,5 +265,6 @@ namespace DynamiX_HMI.Sequencer
         private Button buttonAdd;
         private Label labelRunName;
         private TextBox textBoxRunName;
+        private ToolTip toolTip;
     }
 }

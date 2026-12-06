@@ -71,6 +71,7 @@ namespace DynamiX_HMI.Grapher
             tabs.SelectedIndex = 0;
             tabs.Size = new Size(600, 450);
             tabs.TabIndex = 0;
+            tabs.ShowToolTips = true;
             //
             // pageLive
             //
@@ -80,6 +81,7 @@ namespace DynamiX_HMI.Grapher
             pageLive.Size = new Size(592, 422);
             pageLive.TabIndex = 0;
             pageLive.Text = "Live";
+            pageLive.ToolTipText = "Force and position over the last 10 seconds";
             pageLive.UseVisualStyleBackColor = true;
             //
             // tableLayoutLive
@@ -138,6 +140,7 @@ namespace DynamiX_HMI.Grapher
             pageForcePos.Size = new Size(592, 422);
             pageForcePos.TabIndex = 1;
             pageForcePos.Text = "Force/Pos";
+            pageForcePos.ToolTipText = "Force over position for the shown runs";
             pageForcePos.UseVisualStyleBackColor = true;
             //
             // plotFx
@@ -157,6 +160,7 @@ namespace DynamiX_HMI.Grapher
             pageForceSpeed.Size = new Size(592, 422);
             pageForceSpeed.TabIndex = 2;
             pageForceSpeed.Text = "Force/Speed";
+            pageForceSpeed.ToolTipText = "Force over speed for the shown runs";
             pageForceSpeed.UseVisualStyleBackColor = true;
             //
             // plotFv
@@ -176,6 +180,7 @@ namespace DynamiX_HMI.Grapher
             pagePeak.Size = new Size(592, 422);
             pagePeak.TabIndex = 3;
             pagePeak.Text = "Peak";
+            pagePeak.ToolTipText = "Force at peak speed for each run";
             pagePeak.UseVisualStyleBackColor = true;
             //
             // plotPeak
@@ -195,6 +200,7 @@ namespace DynamiX_HMI.Grapher
             pageTime.Size = new Size(592, 422);
             pageTime.TabIndex = 4;
             pageTime.Text = "Time";
+            pageTime.ToolTipText = "The first shown run over time";
             pageTime.UseVisualStyleBackColor = true;
             //
             // tableLayoutTime
