@@ -1,4 +1,5 @@
 #include "state_machine.h"
+#include <algorithm>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -37,6 +38,12 @@ const char* stateName(State state) {
         case State::BottomOut:   return "bottoming out";
     }
     return "unknown";
+}
+
+// How long a step may go without completing a cycle, from its cycle time.
+uint32_t cycleTimeoutMs(uint32_t periodUs) {
+    const uint32_t scaled = CYCLE_TIMEOUT_CYCLES * (periodUs / 1000);
+    return scaled > CYCLE_TIMEOUT_MIN_MS ? scaled : CYCLE_TIMEOUT_MIN_MS;
 }
 
 bool atRail(int32_t value) {
@@ -515,11 +522,9 @@ void StateMachine::updateOperating(const SensorSample& sample, uint32_t nowMs) {
     switch (runPhase_) {
         case RunPhase::SpeedingUp:
             if (!speedSettle_.update(position_, sample.timeUs)) {
-                uint32_t timeoutMs = SPEEDUP_TIMEOUT_MS;
-                const uint32_t slowCycles = SETTLE_TIMEOUT_CYCLES * (speedSettle_.expectedPeriodUs() / 1000);
-                if (slowCycles > timeoutMs) {
-                    timeoutMs = slowCycles; // a slow speed needs several of its (long) cycles
-                }
+                // The drive's ramp, then several of the step's own cycles to show the speed is steady:
+                // those are long at a slow speed, so the wait grows with it.
+                const uint32_t timeoutMs = SPEEDUP_TIMEOUT_MS + SETTLE_TIMEOUT_CYCLES * (speedSettle_.expectedPeriodUs() / 1000);
                 if (nowMs - phaseStartMs_ >= timeoutMs) {
                     enterPanic(FaultReason::DriveFault, "yoke didn't settle at %u.%02u Hz (cycle %lu ms, expected %lu ms)",
                                (unsigned)(step.targetCentiHz / 100), (unsigned)(step.targetCentiHz % 100),
@@ -539,6 +544,7 @@ void StateMachine::updateOperating(const SensorSample& sample, uint32_t nowMs) {
             cycleCounter_.start(strokeMin_, strokeMax_, CYCLE_LOW_PERCENT, CYCLE_HIGH_PERCENT);
             cyclesDone_ = 0;
             lastCycleMs_ = nowMs;
+            cycleTimeoutMs_ = cycleTimeoutMs(std::max(speedSettle_.expectedPeriodUs(), speedSettle_.measuredPeriodUs()));
             runPhase_ = RunPhase::Counting;
             report(Cmd::ESP_debug, "Step %u at speed, counting %u cycles", (unsigned)(stepIndex_ + 1),
                    (unsigned)step.cycles);
@@ -558,9 +564,9 @@ void StateMachine::updateOperating(const SensorSample& sample, uint32_t nowMs) {
             }
             if (cyclesDone_ >= step.cycles) {
                 finishStep(runUs, nowMs);
-            } else if (nowMs - lastCycleMs_ >= CYCLE_TIMEOUT_MS) {
-                enterPanic(FaultReason::CycleTimeout, "step %u, %u of %u cycles", (unsigned)(stepIndex_ + 1),
-                           (unsigned)cyclesDone_, (unsigned)step.cycles);
+            } else if (nowMs - lastCycleMs_ >= cycleTimeoutMs_) {
+                enterPanic(FaultReason::CycleTimeout, "step %u, %u of %u cycles, none for %lu ms", (unsigned)(stepIndex_ + 1),
+                           (unsigned)cyclesDone_, (unsigned)step.cycles, (unsigned long)(nowMs - lastCycleMs_));
             }
             return;
         }

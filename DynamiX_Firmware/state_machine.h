@@ -249,6 +249,7 @@ private:
     uint32_t runStartUs_ = 0;    // sample time of the run's first point; point times count from here
     uint32_t stepStartUs_ = 0;   // run time when the step reached its speed
     uint32_t lastCycleMs_ = 0;
+    uint32_t cycleTimeoutMs_ = 0;  // no cycle for this long = fault; from the step's cycle time
     uint8_t cyclesDone_ = 0;
     CycleCounter cycleCounter_;
     SpeedSettle speedSettle_;

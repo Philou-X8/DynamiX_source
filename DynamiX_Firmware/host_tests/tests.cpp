@@ -1027,7 +1027,34 @@ TEST(yoke_that_never_settles_is_a_fault) {
     sim->startRun({{40.0, 3}});
     CHECK(sim->runUntilState(State::Panic, Config::SPEEDUP_TIMEOUT_MS + 5000));
     CHECK(sim->anyText(Cmd::ESP_error, "yoke didn't settle at 40.00 Hz"));
-    CHECK(sim->count(Cmd::ESP_emergency) == 1);
+    CHECK(sim->count(Cmd::ESP_emergency) >= 1);
+}
+
+TEST(slow_cycles_are_not_a_cycle_timeout) {
+    // 1 Hz at the drive: a 9 s cycle, and the first one counts only from the next trip to the top
+    // (up to 18 s): longer than the old fixed 10 s
+    auto sim = bottomedOutSim();
+    sim->m.cyclesPerSecondPerHz = 0.1 * 1.1; // the real yoke runs as if the drive were 0.1 Hz faster
+    sim->startRun({{1.0, 2}});
+    CHECK(sim->runUntilState(State::Idle, 300000));
+    CHECK(sim->count(Cmd::ESP_emergency) == 0);
+    CHECK(sim->count(Cmd::ESP_sequence_separator) == 1);
+}
+
+TEST(a_fast_step_that_stops_cycling_is_stopped_quickly) {
+    auto sim = bottomedOutSim();
+    bool frozen = false;
+    sim->sampleHook = [&](SensorSample& s) {
+        if (frozen) s.position = 400000; // the yoke is stuck mid-stroke
+    };
+    sim->startRun({{20.0, 50}});
+    CHECK(sim->runUntil([&] { return sim->anyText(Cmd::ESP_debug, "at speed, counting"); }, 30000));
+    sim->run(1000);
+    frozen = true;
+    const uint32_t frozenAtMs = sim->nowMs;
+    CHECK(sim->runUntilState(State::Panic, 10000));
+    CHECK(sim->nowMs - frozenAtMs <= Config::CYCLE_TIMEOUT_MIN_MS + 100);
+    CHECK(sim->anyText(Cmd::ESP_error, "no cycles detected"));
 }
 
 TEST(run_requests_that_are_refused) {

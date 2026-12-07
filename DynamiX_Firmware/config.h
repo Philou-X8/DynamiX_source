@@ -213,7 +213,8 @@ constexpr int32_t SETTLE_STEADY_PERIODS = 8;
 constexpr int32_t SETTLE_OFF_TARGET_PERMILLE = 250;
 // A step whose cycle is this long or longer needs one cycle time on target, not two that agree.
 constexpr uint32_t SETTLE_SINGLE_CYCLE_US = 1000000;
-// Safety stop if the speed isn't settled after this many target cycles (and at least SPEEDUP_TIMEOUT_MS).
+// Safety stop if the speed isn't settled after SPEEDUP_TIMEOUT_MS (the drive's ramp, whatever the
+// target) plus this many target cycles (what the yoke needs to show it is steady: long when slow).
 constexpr uint32_t SETTLE_TIMEOUT_CYCLES = 4;
 
 // --- Stroke search (bottom out and run calibration) -----------------------------------------
@@ -247,8 +248,13 @@ constexpr uint32_t CALIBRATION_TIMEOUT_MS = 90000;   // TUNE: whole motion, from
 // above the high one and then back below the low one.
 constexpr int32_t CYCLE_LOW_PERCENT  = 30;
 constexpr int32_t CYCLE_HIGH_PERCENT = 70;
-// While counting, safety stop if no cycle completes for this long.
-constexpr uint32_t CYCLE_TIMEOUT_MS = 10000;
+// While counting, safety stop if no cycle completes within this many cycle times of the step
+// (the slower of the expected one and the one measured while settling). It scales with the speed:
+// a slow step gets the long wait it needs (the first cycle takes up to two cycle times, and a yoke
+// that slips is up to 25 % slow) while a fast one is stopped quickly instead of heating the shock.
+constexpr uint32_t CYCLE_TIMEOUT_CYCLES = 3;
+// ...but never sooner than this, so a step at the highest speeds isn't stopped by a few late samples.
+constexpr uint32_t CYCLE_TIMEOUT_MIN_MS = 2000;
 // Armed (run accepted) but the run never started: back to Idle after this long.
 constexpr uint32_t ARMED_TIMEOUT_MS = 30000;
 
