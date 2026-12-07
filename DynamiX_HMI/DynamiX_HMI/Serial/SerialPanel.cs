@@ -178,12 +178,44 @@ namespace DynamiX_HMI.Serial
             {
                 messageSatus.Text = "no SerialController";
             }
+            else if(serialPort.TryGetName(out string currentPort))
+            {
+                // Already connected (or connecting): the same port is a no-op, another one is a port switch,
+                // so the operator can try another port when the first was the wrong device. To reconnect to
+                // the same port, disconnect first.
+                // TryGetName is only true for a port that is open and wasn't closed on purpose, so
+                // currentPort is the port in use.
+                if(currentPort == comPort)
+                {
+                    messageSatus.Text = currentPort + " already connected";
+                }
+                else
+                {
+                    // Connect() closes the old port itself. The machine goes through Disconnected (a run in
+                    // progress ends, the handshake timer stops) before the handshake on the new port: the
+                    // handshake is only accepted from Disconnected. The two commands are handled in order.
+                    bool switched = serialPort.Connect(comPort, baudRate, out string msg);
+                    messageSatus.Text = msg;
+                    if(switched)
+                    {
+                        CallGuiHandle(new CommandPacket(CommandFlags.GUI_disconnected, "Switching to " + comPort));
+                        CallGuiHandle(new CommandPacket(CommandFlags.GUI_check_connection, msg));
+                    }
+                    else if(!serialPort.TryGetName(out _))
+                    {
+                        // The old port was closed and the new one wouldn't open: nothing to be connected to.
+                        // (A new port that doesn't exist is refused before the old one is touched: that
+                        // connection carries on, and only the message says why.)
+                        CallGuiHandle(new CommandPacket(CommandFlags.GUI_disconnected, "Connection failed: " + msg));
+                    }
+                }
+            }
             else if (serialPort.Connect(comPort, baudRate, out string msg))
             {
                 // serial port connected, send validation ping
                 messageSatus.Text = msg;
                 CallGuiHandle(new CommandPacket(CommandFlags.GUI_check_connection, msg));
-                connectionTimer.Start();
+                // connectionTimer.Start(); // MasterForm.EnterStateConnecting() triggers StartConnectionTimeout()
             }
             else
             {

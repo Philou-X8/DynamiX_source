@@ -61,15 +61,11 @@ namespace DynamiX_HMI.Sequencer
             if (command.flag == CommandFlags.GUI_disconnected)
             {
                 StateDelegate = DoStateDisconnected;
+                lastTransition = StateTransition.Disconnected;
                 return StateTransition.Disconnected;
             }
-            else if (command.flag == CommandFlags.GUI_check_connection)
-            {
-                // this is a normal transition flag triggered by the connection button
-                // It seems to be here 
-                StateDelegate = DoStateConnecting;
-                return StateTransition.Connecting;
-            }
+            // GUI_check_connection (the Connect button) is only handled by Disconnected and Connecting below:
+            // the button does nothing while connected, and a port switch goes through GUI_disconnected first.
             // The ESP answered a heartbeat with "not connected": it rebooted, or it dropped us after
             // a silence and stopped the motor. Whatever we thought we were doing is over: shake hands again.
             else if (command.flag == CommandFlags.ESP_not_connected

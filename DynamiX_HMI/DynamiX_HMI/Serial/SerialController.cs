@@ -67,7 +67,8 @@ namespace DynamiX_HMI.Serial
 
         public bool TryGetName(out string name)
         {
-            if (sPort.IsOpen)
+            // Not while it is being closed (Disconnect, or a lost link whose port is still closing)
+            if (!closedOnPurpose && sPort.IsOpen)
             {
                 name = sPort.PortName;
                 return true;
