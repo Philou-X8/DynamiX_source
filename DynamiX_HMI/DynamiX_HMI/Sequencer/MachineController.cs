@@ -28,31 +28,29 @@ namespace DynamiX_HMI.Sequencer
         
         private Func<CommandPacket, StateTransition> StateDelegate;
         //private delegate StateTransition StateCommandDelegate(CommandPacket command);
-        private StateTransition lastTransition; // should be equivalent to current state
 
 
         public MachineController(SerialController controller)
         {
 
             StateDelegate = DoStateDisconnected;
-            lastTransition = StateTransition.Disconnected;
 
         }
 
         /// <summary> True before the handshake and after the link is lost or closed. </summary>
         public bool IsDisconnected => StateDelegate == DoStateDisconnected;
 
+        /// <summary> True while the handshake is under way: the port is open but the ESP hasn't answered yet. </summary>
+        public bool IsConnecting => StateDelegate == DoStateConnecting;
+
+        /// <summary> True once the ESP answered the handshake, in any state from Idle on (a run, a safety stop...). </summary>
+        public bool IsConnected => !IsDisconnected && !IsConnecting;
+
         /// <summary> True in Idle: nothing running, a run or a bottom out can be started. </summary>
         public bool IsIdle => StateDelegate == DoStateIdle;
 
         /// <summary> True while the ESP has the motor stopped for safety: only Rearm (or the reset button) leaves it. </summary>
         public bool IsSafety => StateDelegate == DoStateSafety;
-
-        public StateTransition State => lastTransition;
-        public StateTransition GetCurrentState()
-        {
-            return lastTransition;
-        }
 
         public StateTransition CommandTransition(CommandPacket command)
         {
@@ -61,7 +59,6 @@ namespace DynamiX_HMI.Sequencer
             if (command.flag == CommandFlags.GUI_disconnected)
             {
                 StateDelegate = DoStateDisconnected;
-                lastTransition = StateTransition.Disconnected;
                 return StateTransition.Disconnected;
             }
             // Everything else is up to the state we are in (the functions below). GUI_check_connection (the Connect
@@ -69,13 +66,7 @@ namespace DynamiX_HMI.Sequencer
             // a port switch goes through GUI_disconnected first.
 
             // Change the state handler
-            StateTransition transitionType = StateDelegate(command);
-            if (transitionType != StateTransition.None)
-            {
-                lastTransition = transitionType;
-            }
-
-            return transitionType;
+            return StateDelegate(command);
         }
 
         private StateTransition DoStateDisconnected(CommandPacket command)

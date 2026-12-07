@@ -30,8 +30,6 @@ namespace DynamiX_HMI
         private MachineController machineController;
         private Logger logger;
 
-        private bool machineConnected; // TODO: move this to machineController like the live graph flag
-
         // Heartbeat, both ways, from one timer on the UI thread (so a frozen GUI stops pinging):
         //  - GUI -> ESP: GUI_heartbeat every HeartbeatPeriodMs. The ESP stops the motor after 1000 ms of
         //    silence (GUI_TIMEOUT_MS in config.h): five missed pings in a row stop the run.
@@ -62,8 +60,6 @@ namespace DynamiX_HMI
             mainSplitContainerRight.SplitterMoved += (s, e) => ActiveControl = null;
 
             // Backend setup
-            machineConnected = false;
-
             serialController = new SerialController();
             serialController.SetGuiHandle(HandleSerialData, HandleSerialCommand);
             // a write or a read failed: the cable was pulled. Raised on whatever thread noticed.
@@ -331,7 +327,7 @@ namespace DynamiX_HMI
         /// <summary> The user chose another project: not while the machine is busy, and not if that loses a run. </summary>
         private void ChangeProject(string folder)
         {
-            if (machineConnected && !machineController.IsIdle)
+            if (machineController.IsConnected && !machineController.IsIdle)
             {
                 logger.SetMessage("DENIED: stop the machine before changing the project");
                 return;
@@ -390,7 +386,7 @@ namespace DynamiX_HMI
         /// </summary>
         private void buttonRearm_Click(object sender, EventArgs e)
         {
-            if (!machineConnected)
+            if (!machineController.IsConnected)
             {
                 logger.SetMessage("DENIED: Machine not connected");
                 return;
@@ -410,7 +406,7 @@ namespace DynamiX_HMI
         /// </summary>
         private void buttonTar_Click(object sender, EventArgs e)
         {
-            if (!machineConnected)
+            if (!machineController.IsConnected)
             {
                 logger.SetMessage("DENIED: Machine not connected");
                 return;
@@ -436,7 +432,7 @@ namespace DynamiX_HMI
         /// <summary> Bottom out: the ESP finds the stroke and parks the yoke at the bottom. </summary>
         private void buttonBottomOut_Click(object sender, EventArgs e)
         {
-            if (!machineConnected)
+            if (!machineController.IsConnected)
             {
                 logger.SetMessage("DENIED: Machine not connected");
                 return;
@@ -455,7 +451,7 @@ namespace DynamiX_HMI
 
         private void buttonMachineStart_Click(object sender, EventArgs e)
         {
-            if (!machineConnected)
+            if (!machineController.IsConnected)
             {
                 logger.SetMessage("DENIED: Machine not connected");
                 return;
@@ -502,8 +498,6 @@ namespace DynamiX_HMI
             // Actions:
             // Transition:
 
-            machineConnected = false;
-
             FinishRunIfInProgress();
 
             buttonConnection.Text = "Not Connected";
@@ -526,8 +520,6 @@ namespace DynamiX_HMI
             // Actions:
             // Transition:
 
-            machineConnected = false;
-
             FinishRunIfInProgress(); // the ESP lost the link in the middle of a run
 
             buttonConnection.Text = "Connecting...";
@@ -543,7 +535,6 @@ namespace DynamiX_HMI
             // Actions: Display updated connection message
             // Transition: Idle state
             serialPanel.ConnectionConfirmed(); // stop timeout timer
-            machineConnected = true;
 
             buttonConnection.Text = "Connected: Shock Dyno";
             logger.SetState("Idle");
@@ -700,7 +691,7 @@ namespace DynamiX_HMI
         {
             // Only once the ESP answered the handshake. Before that the connection panel's own
             // timeout decides, and the ESP may still be starting up.
-            if (!machineConnected)
+            if (!machineController.IsConnected)
             {
                 return;
             }
@@ -779,7 +770,7 @@ namespace DynamiX_HMI
             optionPanel1.SetLiveRaw(position, force);
             graphController.AddLiveData(position, force);
             // Only an idle machine gives a still load cell. 0 and 0 is the ESP's "no sensor values".
-            if (machineConnected && machineController.IsIdle && (position != 0 || force != 0))
+            if (machineController.IsIdle && (position != 0 || force != 0))
             {
                 tareBuffer.Add(tareClock.Elapsed.TotalSeconds, force);
             }
