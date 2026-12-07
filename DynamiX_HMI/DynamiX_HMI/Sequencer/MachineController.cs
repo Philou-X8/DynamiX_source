@@ -39,6 +39,9 @@ namespace DynamiX_HMI.Sequencer
 
         }
 
+        /// <summary> True before the handshake and after the link is lost or closed. </summary>
+        public bool IsDisconnected => StateDelegate == DoStateDisconnected;
+
         /// <summary> True in Idle: nothing running, a run or a bottom out can be started. </summary>
         public bool IsIdle => StateDelegate == DoStateIdle;
 
@@ -62,6 +65,8 @@ namespace DynamiX_HMI.Sequencer
             }
             else if (command.flag == CommandFlags.GUI_check_connection)
             {
+                // this is a normal transition flag triggered by the connection button
+                // It seems to be here 
                 StateDelegate = DoStateConnecting;
                 return StateTransition.Connecting;
             }

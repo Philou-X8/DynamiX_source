@@ -23,6 +23,14 @@ namespace DynamiX_HMI.Serial
         // serial thread, read by the UI thread's heartbeat timer.
         private long lastHeardMs;
 
+        // The port itself stopped working (the ESP32 was unplugged): a write or a read failed. Raised once per
+        // connection, from whichever thread noticed first. Not raised after a Disconnect the user asked for.
+        // A port that is only quiet is not this: that is the silence timer's job (SilenceMs).
+        public event Action<string>? LinkLost;
+        private int linkLostRaised;
+        private volatile bool closedOnPurpose = true;
+        private Task? pendingClose; // DropDeadPort's Close, still running
+
         private Action<string>? guiDelegate; // old
         private Action<List<int>>? guiDelegateList; // old
 
@@ -75,6 +83,7 @@ namespace DynamiX_HMI.Serial
 
             try
             {
+                pendingClose?.Wait(2000); // the port of a lost link is still being closed
                 if (!DynoPort.PortExists(a_port))
                 {
                     // TODO: Check emp
@@ -85,6 +94,7 @@ namespace DynamiX_HMI.Serial
                 }
                 if (sPort.IsOpen)
                 {
+                    closedOnPurpose = true; // the read in progress fails: not a lost link
                     sPort.Close();
                 }
 
@@ -94,6 +104,8 @@ namespace DynamiX_HMI.Serial
                 sPort.Open();
                 if (sPort.IsOpen)
                 {
+                    Interlocked.Exchange(ref linkLostRaised, 0);
+                    closedOnPurpose = false;
                     sPort.ReadExisting(); // flush buffer
                     MarkHeard();
                 }
@@ -113,7 +125,7 @@ namespace DynamiX_HMI.Serial
             }
             catch (Exception ex)
             {
-                msg = "Exception caugh";
+                msg = "Exception caught";
                 ret = false;
             }
 
@@ -133,7 +145,8 @@ namespace DynamiX_HMI.Serial
             {
                 if (sPort.IsOpen)
                 {
-                    sPort.ReadExisting(); // flush buffer
+                    closedOnPurpose = true;
+                    DiscardInput();
                     sPort.Close();
                     msg = "Disconnected";
                 }
@@ -150,13 +163,63 @@ namespace DynamiX_HMI.Serial
             }
         }
 
+        // Throws when the device is gone; that must not stop the port from being closed after it.
+        private void DiscardInput()
+        {
+            try
+            {
+                sPort.ReadExisting();
+            }
+            catch
+            {
+            }
+        }
+
+        /// <summary>
+        /// The link is gone (the ESP32 was unplugged or stopped answering): close the port without waiting for it.
+        /// Closing a USB serial port whose device has disappeared can block for a long time, and this is called
+        /// on the UI thread. The next Connect waits for it to finish.
+        /// </summary>
+        public void DropDeadPort()
+        {
+            closedOnPurpose = true;
+            DynoPort port = sPort;
+            pendingClose = Task.Run(() =>
+            {
+                try
+                {
+                    port.Close();
+                }
+                catch
+                {
+                }
+            });
+        }
+
+        // Tells the owner once that the port stopped working. Ignored while we close it ourselves.
+        private void ReportLinkLost(Exception ex)
+        {
+            if (closedOnPurpose || Interlocked.Exchange(ref linkLostRaised, 1) != 0)
+            {
+                return;
+            }
+            LinkLost?.Invoke("Serial port error (" + ex.GetType().Name + "): " + ex.Message);
+        }
+
+        // What a port whose device was unplugged throws (or one that was closed under us).
+        private static bool IsPortGone(Exception ex)
+        {
+            return ex is IOException || ex is UnauthorizedAccessException || ex is InvalidOperationException;
+        }
+
         public string Disconnect()
         {
             try
             {
                 if (sPort.IsOpen)
                 {
-                    sPort.ReadExisting(); // flush buffer
+                    closedOnPurpose = true;
+                    DiscardInput();
                     sPort.Close();
                     CallGuiHandle(new CommandPacket(CommandFlags.GUI_disconnected, "Machine Disconnected"));
                 }
@@ -210,6 +273,10 @@ namespace DynamiX_HMI.Serial
                     //byte[] = serialDecoder.EncodeCommand();
                     sPort.Write(payload);
                 }
+                catch (Exception ex) when (IsPortGone(ex))
+                {
+                    ReportLinkLost(ex);
+                }
                 catch { }
             }
         }
@@ -221,6 +288,10 @@ namespace DynamiX_HMI.Serial
                 {
                     byte[] payload = serialDecoder.EncodeCommand(command);
                     sPort.Write(payload, 0, payload.Length);
+                }
+                catch (Exception ex) when (IsPortGone(ex))
+                {
+                    ReportLinkLost(ex);
                 }
                 catch { }
             }
@@ -258,6 +329,10 @@ namespace DynamiX_HMI.Serial
                     MarkHeard();
                     CallGuiHandle(command);
                 }
+            }
+            catch (Exception ex) when (IsPortGone(ex))
+            {
+                ReportLinkLost(ex);
             }
             catch (Exception ex)
             {

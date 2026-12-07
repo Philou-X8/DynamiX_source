@@ -66,6 +66,11 @@ namespace DynamiX_HMI
 
             serialController = new SerialController();
             serialController.SetGuiHandle(HandleSerialData, HandleSerialCommand);
+            // a write or a read failed: the cable was pulled. Raised on whatever thread noticed.
+            serialController.LinkLost += reason =>
+            {
+                try { BeginInvoke(() => EspLost(reason)); } catch { }
+            };
             serialPanel.BindSerialController(serialController);
             serialPanel.SetGuiHandle(HandleSerialCommand);
 
@@ -156,6 +161,8 @@ namespace DynamiX_HMI
                 case CommandFlags.GUI_force_reboot:
                     logger.SetMessage("Rebooting ESP32");
                     serialController.SendGuiCommand(command); // CommandFlags.GUI_force_reboot
+                    // TODO would we want to passthrough and enter disconnected state?
+                    // If we stay in idle, HMI could in theory request stuff and never get an answer
                     return;
 
                 // BREAK cases
@@ -693,14 +700,21 @@ namespace DynamiX_HMI
         {
             // Only once the ESP answered the handshake. Before that the connection panel's own
             // timeout decides, and the ESP may still be starting up.
-            if (!machineConnected || !serialController.IsConnected())
+            if (!machineConnected)
             {
                 return;
             }
 
+            // A port that isn't open any more is as lost as a silent one (it must not end the watchdog: nothing
+            // else would ever leave Connected).
+            if (!serialController.IsConnected())
+            {
+                EspLost("Serial port closed: disconnected");
+                return;
+            }
             if (serialController.SilenceMs > EspTimeoutMs)
             {
-                EspLost();
+                EspLost("ESP32 stopped responding: disconnected");
                 return;
             }
 
@@ -708,15 +722,19 @@ namespace DynamiX_HMI
         }
 
         /// <summary>
-        /// Nothing came from the ESP for EspTimeoutMs (unplugged, crashed, restarting): close the port
-        /// and send the machine to Disconnected. The drive has its own timeout to stop the motor.
+        /// Nothing came from the ESP for EspTimeoutMs (crashed, restarting), or the port itself failed
+        /// (unplugged): close the port and send the machine to Disconnected. The drive has its own timeout
+        /// to stop the motor.
         /// </summary>
-        private void EspLost()
+        private void EspLost(string message)
         {
-            const string message = "ESP32 stopped responding";
-            serialController.Disconnect(out _);
+            if (machineController.IsDisconnected)
+            {
+                return; // the timer and the port's own error can both get here: the first one counts
+            }
+            serialController.DropDeadPort(); // never waits: a port whose device is gone can hang Close
             serialPanel.ConnectionLost(message);
-            SafeHandleSerialCommand(new CommandPacket(CommandFlags.GUI_disconnected, message + ": disconnected"));
+            SafeHandleSerialCommand(new CommandPacket(CommandFlags.GUI_disconnected, message));
         }
 
         // --------------------------------------------------------
