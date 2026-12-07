@@ -64,35 +64,9 @@ namespace DynamiX_HMI.Sequencer
                 lastTransition = StateTransition.Disconnected;
                 return StateTransition.Disconnected;
             }
-            // GUI_check_connection (the Connect button) is only handled by Disconnected and Connecting below:
-            // the button does nothing while connected, and a port switch goes through GUI_disconnected first.
-            // The ESP answered a heartbeat with "not connected": it rebooted, or it dropped us after
-            // a silence and stopped the motor. Whatever we thought we were doing is over: shake hands again.
-            else if (command.flag == CommandFlags.ESP_not_connected
-                     && StateDelegate != DoStateDisconnected
-                     && StateDelegate != DoStateConnecting)
-            {
-                // TODO: Check what actually trigger this state and if it's better to enter Disconnected instead
-                // If we dont enter disconnected, some ongoing stuff might end up hanging. Double check this.
-                // We also want to move conditionnal state transitions to the transition functions bellow.
-                StateDelegate = DoStateConnecting;
-                return StateTransition.Connecting;
-            }
-            // The ESP stopped the motor (e-stop, door, drive fault, or a fault it found itself):
-            // Safety from any connected state. The ESP sends it again on each reconnection.
-            else if (command.flag == CommandFlags.ESP_emergency
-                     && StateDelegate != DoStateDisconnected
-                     && StateDelegate != DoStateConnecting)
-            {
-                // TODO: move conditionnal state transitions to the transition functions bellow.
-                if (StateDelegate == DoStateSafety)
-                {
-                    return StateTransition.None; // already there
-                }
-                StateDelegate = DoStateSafety;
-                lastTransition = StateTransition.Safety;
-                return StateTransition.Safety;
-            }
+            // Everything else is up to the state we are in (the functions below). GUI_check_connection (the Connect
+            // button) is only accepted by Disconnected and Connecting: the button does nothing while connected, and
+            // a port switch goes through GUI_disconnected first.
 
             // Change the state handler
             StateTransition transitionType = StateDelegate(command);
@@ -106,27 +80,29 @@ namespace DynamiX_HMI.Sequencer
 
         private StateTransition DoStateDisconnected(CommandPacket command)
         {
-            if(command.flag == CommandFlags.GUI_check_connection)
+            switch (command.flag)
             {
-                StateDelegate = DoStateConnecting;
-                return StateTransition.Connecting;
+                case CommandFlags.GUI_check_connection:
+                    StateDelegate = DoStateConnecting;
+                    return StateTransition.Connecting;
+                default:
+                    return StateTransition.None;
             }
-            return StateTransition.None;
         }
 
         private StateTransition DoStateConnecting(CommandPacket command)
         {
-            if (command.flag == CommandFlags.GUI_check_connection) 
+            switch (command.flag)
             {
-                StateDelegate = DoStateConnecting;
-                return StateTransition.Connecting;
+                case CommandFlags.GUI_check_connection:
+                    StateDelegate = DoStateConnecting;
+                    return StateTransition.Connecting;
+                case CommandFlags.ESP_good_connection:
+                    StateDelegate = DoStateIdle;
+                    return StateTransition.Connected;
+                default:
+                    return StateTransition.None;
             }
-            if (command.flag == CommandFlags.ESP_good_connection)
-            {
-                StateDelegate = DoStateIdle;
-                return StateTransition.Connected;
-            }
-            return StateTransition.None;
         }
 
         private StateTransition DoStateIdle(CommandPacket command)
@@ -147,6 +123,19 @@ namespace DynamiX_HMI.Sequencer
                 case CommandFlags.GUI_bottom_out:
                     StateDelegate = DoStateBottomOut;
                     return StateTransition.BottomOut;
+                // The ESP answered a heartbeat with "not connected": it rebooted, or it dropped us after a
+                // silence and stopped the motor. Whatever we thought we were doing is over: shake hands again.
+                // Every connected state does this.
+                // TODO: Check what actually triggers this and if it's better to enter Disconnected instead.
+                // If we don't enter Disconnected, some ongoing stuff might end up hanging. Double check this.
+                case CommandFlags.ESP_not_connected:
+                    StateDelegate = DoStateConnecting;
+                    return StateTransition.Connecting;
+                // The ESP stopped the motor (e-stop, door, drive fault, or a fault it found itself): Safety from
+                // any connected state. The ESP sends it again on each reconnection, so Safety itself ignores it.
+                case CommandFlags.ESP_emergency:
+                    StateDelegate = DoStateSafety;
+                    return StateTransition.Safety;
                 default:
                     return StateTransition.None;
             }
@@ -167,6 +156,12 @@ namespace DynamiX_HMI.Sequencer
                 case CommandFlags.GUI_abort:
                     StateDelegate = DoStateIdle;
                     return StateTransition.Connected;
+                case CommandFlags.ESP_not_connected:
+                    StateDelegate = DoStateConnecting;
+                    return StateTransition.Connecting;
+                case CommandFlags.ESP_emergency:
+                    StateDelegate = DoStateSafety;
+                    return StateTransition.Safety;
                 default:
                     return StateTransition.None;
             }
@@ -194,6 +189,12 @@ namespace DynamiX_HMI.Sequencer
                 case CommandFlags.GUI_abort:
                     StateDelegate = DoStateIdle;
                     return StateTransition.Connected;
+                case CommandFlags.ESP_not_connected:
+                    StateDelegate = DoStateConnecting;
+                    return StateTransition.Connecting;
+                case CommandFlags.ESP_emergency:
+                    StateDelegate = DoStateSafety;
+                    return StateTransition.Safety;
                 default:
                     return StateTransition.None;
             }
@@ -211,6 +212,12 @@ namespace DynamiX_HMI.Sequencer
                 case CommandFlags.GUI_abort:
                     StateDelegate = DoStateIdle;
                     return StateTransition.Connected;
+                case CommandFlags.ESP_not_connected:
+                    StateDelegate = DoStateConnecting;
+                    return StateTransition.Connecting;
+                case CommandFlags.ESP_emergency:
+                    StateDelegate = DoStateSafety;
+                    return StateTransition.Safety;
                 default:
                     return StateTransition.None;
             }
@@ -229,6 +236,12 @@ namespace DynamiX_HMI.Sequencer
                 case CommandFlags.GUI_abort:
                     StateDelegate = DoStateIdle;
                     return StateTransition.Connected;
+                case CommandFlags.ESP_not_connected:
+                    StateDelegate = DoStateConnecting;
+                    return StateTransition.Connecting;
+                case CommandFlags.ESP_emergency:
+                    StateDelegate = DoStateSafety;
+                    return StateTransition.Safety;
                 default:
                     return StateTransition.None;
             }
@@ -243,6 +256,12 @@ namespace DynamiX_HMI.Sequencer
                 case CommandFlags.GUI_abort:
                     StateDelegate = DoStateIdle;
                     return StateTransition.Connected;
+                case CommandFlags.ESP_not_connected:
+                    StateDelegate = DoStateConnecting;
+                    return StateTransition.Connecting;
+                case CommandFlags.ESP_emergency:
+                    StateDelegate = DoStateSafety;
+                    return StateTransition.Safety;
                 default:
                     return StateTransition.None;
             }
@@ -259,6 +278,12 @@ namespace DynamiX_HMI.Sequencer
                 case CommandFlags.GUI_abort:
                     StateDelegate = DoStateIdle;
                     return StateTransition.Connected;
+                case CommandFlags.ESP_not_connected:
+                    StateDelegate = DoStateConnecting;
+                    return StateTransition.Connecting;
+                case CommandFlags.ESP_emergency:
+                    StateDelegate = DoStateSafety;
+                    return StateTransition.Safety;
                 default:
                     return StateTransition.None;
             }
@@ -275,6 +300,11 @@ namespace DynamiX_HMI.Sequencer
                     StateDelegate = DoStateIdle;
                     return StateTransition.Connected;
 
+                case CommandFlags.ESP_not_connected:
+                    StateDelegate = DoStateConnecting;
+                    return StateTransition.Connecting;
+                case CommandFlags.ESP_emergency:
+                    return StateTransition.None; // already there
                 default:
                     return StateTransition.None;
             }
