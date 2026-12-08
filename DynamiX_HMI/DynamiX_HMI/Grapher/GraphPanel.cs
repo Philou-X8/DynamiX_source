@@ -19,6 +19,13 @@ namespace DynamiX_HMI.Grapher
         private const int MaxTimePoints = 6000;
 
         private LiveBuffer? live;
+        private bool syncingToggles; // the checkboxes follow the settings: that isn't the user clicking them
+
+        /// <summary>
+        /// The user ticked or unticked one of the analysis checkboxes (the setting is already changed): it must be
+        /// saved and the analysis redone. The text says what changed.
+        /// </summary>
+        public event Action<string>? AnalysisOptionChanged;
 
         public GraphPanel()
         {
@@ -52,7 +59,60 @@ namespace DynamiX_HMI.Grapher
             plotLiveX.Title = "Position";
             plotLiveX.XLabel = "Time (s)";
             plotLiveX.YLabel = "Position (" + Units.LengthUnit(u) + ")";
+            SyncToggles();
             RefreshLive(true);
+        }
+
+        // ------------------------------------------------------------------ analysis checkboxes
+
+        /// <summary>
+        /// Absolute speed and Remove static force, in a row at the top of the Force/Pos, Force/Speed and Peak pages
+        /// (one pair per page, all following the same two settings). The row collapses when the Display setting
+        /// turns it off.
+        /// </summary>
+        private void SyncToggles()
+        {
+            AppSettings set = AppSettings.Current;
+            syncingToggles = true;
+            foreach (CheckBox box in new[] { checkBoxAbsoluteSpeedFx, checkBoxAbsoluteSpeedFv, checkBoxAbsoluteSpeedPk })
+            {
+                box.Checked = set.AbsoluteSpeed;
+            }
+            foreach (CheckBox box in new[] { checkBoxRemoveStaticFx, checkBoxRemoveStaticFv, checkBoxRemoveStaticPk })
+            {
+                box.Checked = set.RemoveStaticForce;
+            }
+            syncingToggles = false;
+
+            float height = set.ShowGraphToggles ? 26F : 0F;
+            foreach (TableLayoutPanel table in new[] { tableLayoutFx, tableLayoutFv, tableLayoutPk })
+            {
+                table.RowStyles[0].Height = height;
+            }
+            foreach (FlowLayoutPanel row in new[] { panelTogglesFx, panelTogglesFv, panelTogglesPk })
+            {
+                row.Visible = set.ShowGraphToggles;
+            }
+        }
+
+        private void checkBoxAbsoluteSpeed_CheckedChanged(object? sender, EventArgs e)
+        {
+            if (!syncingToggles)
+            {
+                bool on = ((CheckBox)sender!).Checked;
+                AppSettings.Current.AbsoluteSpeed = on;
+                AnalysisOptionChanged?.Invoke("Absolute speed " + (on ? "on" : "off"));
+            }
+        }
+
+        private void checkBoxRemoveStatic_CheckedChanged(object? sender, EventArgs e)
+        {
+            if (!syncingToggles)
+            {
+                bool on = ((CheckBox)sender!).Checked;
+                AppSettings.Current.RemoveStaticForce = on;
+                AnalysisOptionChanged?.Invoke("Remove static force " + (on ? "on" : "off"));
+            }
         }
 
         // ------------------------------------------------------------------ Live tab

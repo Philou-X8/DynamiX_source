@@ -102,6 +102,7 @@ namespace DynamiX_HMI
             optionPanel1.Visible = false;
             rightGridLayout.RowStyles[1].Height = 0;
             optionPanel1.SettingsChanged += OnSettingsChanged;
+            graphPanel1.AnalysisOptionChanged += optionPanel1.SettingChangedElsewhere; // saves, refreshes the grid, redoes the analysis
 
             // auto-resize left and right panels to fit content
             //mainSplitContainerRight.SplitterDistance = Math.Max(200, mainSplitContainerRight.Width - 340); // room for the run list
