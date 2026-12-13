@@ -186,14 +186,6 @@ namespace DynamiX_HMI.Sequencer
             return (DefaultSpeedUnit, DefaultDuration, DefaultDurationUnit);
         }
 
-        private void AddRow()
-        {
-            var (speedUnit, duration, durationUnit) = NewRowValues();
-            int index = gridSequence.Rows.Add("", speedUnit, duration, durationUnit, "");
-            gridSequence.CurrentCell = gridSequence[columnSpeed.Index, index];
-            gridSequence.BeginEdit(true);
-        }
-
         /// <summary> Shades the rows that can't be used and puts what each one means in its tooltip. </summary>
         private void RefreshRows()
         {
@@ -368,9 +360,9 @@ namespace DynamiX_HMI.Sequencer
 
         // ------------------------------------------------------------------ events (wired in SequencePanel.Designer.cs)
 
-        private void buttonAdd_Click(object? sender, EventArgs e)
+        private void buttonClear_Click(object? sender, EventArgs e)
         {
-            AddRow();
+            ReplaceRows(new List<string[]>());
         }
 
         private void buttonSave_Click(object? sender, EventArgs e)

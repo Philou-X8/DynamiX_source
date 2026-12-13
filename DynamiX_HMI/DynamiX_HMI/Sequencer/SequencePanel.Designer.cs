@@ -34,7 +34,7 @@ namespace DynamiX_HMI.Sequencer
             DataGridViewCellStyle dataGridViewCellStyle2 = new DataGridViewCellStyle();
             DataGridViewCellStyle dataGridViewCellStyle3 = new DataGridViewCellStyle();
             toolTip = new ToolTip(components);
-            buttonAdd = new Button();
+            buttonClear = new Button();
             buttonLoad = new Button();
             buttonSave = new Button();
             labelRunName = new Label();
@@ -50,16 +50,17 @@ namespace DynamiX_HMI.Sequencer
             tableLayoutPanel1.SuspendLayout();
             SuspendLayout();
             // 
-            // buttonAdd
+            // buttonClear
             // 
-            buttonAdd.Dock = DockStyle.Fill;
-            buttonAdd.Location = new Point(3, 183);
-            buttonAdd.Name = "buttonAdd";
-            buttonAdd.Size = new Size(100, 34);
-            buttonAdd.TabIndex = 3;
-            buttonAdd.Text = "Add";
-            toolTip.SetToolTip(buttonAdd, "Add a step");
-            buttonAdd.UseVisualStyleBackColor = true;
+            buttonClear.Dock = DockStyle.Fill;
+            buttonClear.Location = new Point(3, 183);
+            buttonClear.Name = "buttonClear";
+            buttonClear.Size = new Size(100, 34);
+            buttonClear.TabIndex = 3;
+            buttonClear.Text = "Clear";
+            toolTip.SetToolTip(buttonClear, "Remove all the steps");
+            buttonClear.UseVisualStyleBackColor = true;
+            buttonClear.Click += buttonClear_Click;
             // 
             // buttonLoad
             // 
@@ -223,7 +224,7 @@ namespace DynamiX_HMI.Sequencer
             tableLayoutPanel1.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33333F));
             tableLayoutPanel1.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.3333321F));
             tableLayoutPanel1.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.3333321F));
-            tableLayoutPanel1.Controls.Add(buttonAdd, 0, 2);
+            tableLayoutPanel1.Controls.Add(buttonClear, 0, 2);
             tableLayoutPanel1.Controls.Add(gridSequence, 0, 1);
             tableLayoutPanel1.Controls.Add(buttonLoad, 1, 2);
             tableLayoutPanel1.Controls.Add(buttonSave, 2, 2);
@@ -262,7 +263,7 @@ namespace DynamiX_HMI.Sequencer
         private TableLayoutPanel tableLayoutPanel1;
         private Button buttonLoad;
         private Button buttonSave;
-        private Button buttonAdd;
+        private Button buttonClear;
         private Label labelRunName;
         private TextBox textBoxRunName;
         private ToolTip toolTip;
