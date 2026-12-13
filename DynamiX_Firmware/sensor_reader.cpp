@@ -42,11 +42,16 @@ void holdUnusedAdcInPowerDown() {
 void SensorReader::begin(GuiLink* gui, int core, unsigned priority) {
     gui_ = gui;
     mailbox_ = xQueueCreate(1, sizeof(SensorSample));
+    recoveries_ = xQueueCreate(4, sizeof(AdcRecovery));
     xTaskCreatePinnedToCore(taskFn, "sensors", TASK_STACK, this, priority, nullptr, core);
 }
 
 bool SensorReader::latest(SensorSample& out) const {
     return xQueuePeek((QueueHandle_t)mailbox_, &out, 0) == pdTRUE;
+}
+
+bool SensorReader::takeRecovery(AdcRecovery& out) {
+    return xQueueReceive((QueueHandle_t)recoveries_, &out, 0) == pdTRUE;
 }
 
 void SensorReader::taskFn(void* self) {
@@ -60,8 +65,7 @@ void SensorReader::run() {
             vTaskDelay(pdMS_TO_TICKS(Config::ADC_RETRY_MS));
             continue;
         }
-        sampleUntilFailure();
-        gui_->sendText(Cmd::ESP_error, "ADC stopped converting, restarting it");
+        gui_->sendText(Cmd::ESP_error, sampleUntilFailure());
     }
 }
 
@@ -81,8 +85,9 @@ bool SensorReader::startAdc() {
     return true;
 }
 
-void SensorReader::sampleUntilFailure() {
+const char* SensorReader::sampleUntilFailure() {
     uint32_t failures = 0;
+    uint32_t lastCheckMs = millis();
     while (failures < Config::ADC_MAX_FAILURES) {
         int32_t force;
         int32_t position;
@@ -97,7 +102,30 @@ void SensorReader::sampleUntilFailure() {
         }
         publish(position, orientForce(force), timeUs);
         failures = 0;
+        if (!checkRegisters(lastCheckMs)) {
+            return "ADC wouldn't take its settings back, restarting it";
+        }
     }
+    return "ADC stopped converting, restarting it";
+}
+
+// Between two pairs, when it's due or asked for. Returns false if the chip
+// lost its registers and didn't take them back: it needs a full restart.
+bool SensorReader::checkRegisters(uint32_t& lastCheckMs) {
+    const uint32_t nowMs = millis();
+    if (!checkRequested_.load() && nowMs - lastCheckMs < Config::ADC_CHECK_PERIOD_MS) {
+        return true;
+    }
+    AdcRecovery recovery = {};
+    recovery.requested = checkRequested_.exchange(false);
+    lastCheckMs = nowMs;
+    if (adc_.registersIntact(recovery.found)) {
+        return true;
+    }
+    const bool repaired = adc_.restoreRegisters();
+    recovery.count = ++recoveryCount_;
+    xQueueSend((QueueHandle_t)recoveries_, &recovery, 0); // full: the state machine already has news
+    return repaired;
 }
 
 void SensorReader::publish(int32_t position, int32_t force, uint32_t timeUs) {

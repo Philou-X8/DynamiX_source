@@ -23,6 +23,14 @@ namespace DynamiX_HMI.Serial
         // serial thread, read by the UI thread's heartbeat timer.
         private long lastHeardMs;
 
+        // The port itself stopped working (the ESP32 was unplugged): a write or a read failed. Raised once per
+        // connection, from whichever thread noticed first. Not raised after a Disconnect the user asked for.
+        // A port that is only quiet is not this: that is the silence timer's job (SilenceMs).
+        public event Action<string>? LinkLost;
+        private int linkLostRaised;
+        private volatile bool closedOnPurpose = true;
+        private Task? pendingClose; // DropDeadPort's Close, still running
+
         private Action<string>? guiDelegate; // old
         private Action<List<int>>? guiDelegateList; // old
 
@@ -59,7 +67,8 @@ namespace DynamiX_HMI.Serial
 
         public bool TryGetName(out string name)
         {
-            if (sPort.IsOpen)
+            // Not while it is being closed (Disconnect, or a lost link whose port is still closing)
+            if (!closedOnPurpose && sPort.IsOpen)
             {
                 name = sPort.PortName;
                 return true;
@@ -75,6 +84,7 @@ namespace DynamiX_HMI.Serial
 
             try
             {
+                pendingClose?.Wait(2000); // the port of a lost link is still being closed
                 if (!DynoPort.PortExists(a_port))
                 {
                     // TODO: Check emp
@@ -85,6 +95,7 @@ namespace DynamiX_HMI.Serial
                 }
                 if (sPort.IsOpen)
                 {
+                    closedOnPurpose = true; // the read in progress fails: not a lost link
                     sPort.Close();
                 }
 
@@ -94,6 +105,8 @@ namespace DynamiX_HMI.Serial
                 sPort.Open();
                 if (sPort.IsOpen)
                 {
+                    Interlocked.Exchange(ref linkLostRaised, 0);
+                    closedOnPurpose = false;
                     sPort.ReadExisting(); // flush buffer
                     MarkHeard();
                 }
@@ -113,7 +126,7 @@ namespace DynamiX_HMI.Serial
             }
             catch (Exception ex)
             {
-                msg = "Exception caugh";
+                msg = "Exception caught";
                 ret = false;
             }
 
@@ -133,7 +146,8 @@ namespace DynamiX_HMI.Serial
             {
                 if (sPort.IsOpen)
                 {
-                    sPort.ReadExisting(); // flush buffer
+                    closedOnPurpose = true;
+                    DiscardInput();
                     sPort.Close();
                     msg = "Disconnected";
                 }
@@ -150,63 +164,53 @@ namespace DynamiX_HMI.Serial
             }
         }
 
-        // -------------- BAD CODE ------------- OLD CODE ------------
-        public string Connect(string a_port, int a_baud)
+        // Throws when the device is gone; that must not stop the port from being closed after it.
+        private void DiscardInput()
         {
-            port = a_port;
-            baud = a_baud;
-
             try
             {
-                if (sPort.IsOpen)
-                {
-                    sPort.Close();
-                }
-                if( ! DynoPort.PortExists(port) )
-                {
-                    return "port '" + port + "' not available";
-                }
-
-                sPort.PortName = port;
-                sPort.BaudRate = baud;
-
-                sPort.Open();
-                CallGuiHandle(new CommandPacket(CommandFlags.GUI_check_connection, ""));
-                SendGuiCommand(new CommandPacket(CommandFlags.GUI_check_connection, ""));
-                //sPort.ReadExisting(); // flush buffer
+                sPort.ReadExisting();
             }
-            catch(UnauthorizedAccessException ex)
+            catch
             {
-                return "Access denied";
             }
-            catch (Exception ex)
-            {
-                return "Exception caugh";
-            }
-
-            if (sPort.IsOpen)
-            {
-                return port + " Connected";
-            }
-
-            return "Failed to connect";
         }
 
-        public void Reconnect()
+        /// <summary>
+        /// The link is gone (the ESP32 was unplugged or stopped answering): close the port without waiting for it.
+        /// Closing a USB serial port whose device has disappeared can block for a long time, and this is called
+        /// on the UI thread. The next Connect waits for it to finish.
+        /// </summary>
+        public void DropDeadPort()
         {
-            try
+            closedOnPurpose = true;
+            DynoPort port = sPort;
+            pendingClose = Task.Run(() =>
             {
-                if (sPort.IsOpen)
+                try
                 {
-                    sPort.Close();
+                    port.Close();
                 }
-                sPort.PortName = port;
-                sPort.BaudRate = baud;
+                catch
+                {
+                }
+            });
+        }
 
-                sPort.Open();
-                sPort.ReadExisting(); // flush buffer
+        // Tells the owner once that the port stopped working. Ignored while we close it ourselves.
+        private void ReportLinkLost(Exception ex)
+        {
+            if (closedOnPurpose || Interlocked.Exchange(ref linkLostRaised, 1) != 0)
+            {
+                return;
             }
-            catch { }            
+            LinkLost?.Invoke("Serial port error (" + ex.GetType().Name + "): " + ex.Message);
+        }
+
+        // What a port whose device was unplugged throws (or one that was closed under us).
+        private static bool IsPortGone(Exception ex)
+        {
+            return ex is IOException || ex is UnauthorizedAccessException || ex is InvalidOperationException;
         }
 
         public string Disconnect()
@@ -215,7 +219,8 @@ namespace DynamiX_HMI.Serial
             {
                 if (sPort.IsOpen)
                 {
-                    sPort.ReadExisting(); // flush buffer
+                    closedOnPurpose = true;
+                    DiscardInput();
                     sPort.Close();
                     CallGuiHandle(new CommandPacket(CommandFlags.GUI_disconnected, "Machine Disconnected"));
                 }
@@ -269,6 +274,10 @@ namespace DynamiX_HMI.Serial
                     //byte[] = serialDecoder.EncodeCommand();
                     sPort.Write(payload);
                 }
+                catch (Exception ex) when (IsPortGone(ex))
+                {
+                    ReportLinkLost(ex);
+                }
                 catch { }
             }
         }
@@ -280,6 +289,10 @@ namespace DynamiX_HMI.Serial
                 {
                     byte[] payload = serialDecoder.EncodeCommand(command);
                     sPort.Write(payload, 0, payload.Length);
+                }
+                catch (Exception ex) when (IsPortGone(ex))
+                {
+                    ReportLinkLost(ex);
                 }
                 catch { }
             }
@@ -318,6 +331,10 @@ namespace DynamiX_HMI.Serial
                     CallGuiHandle(command);
                 }
             }
+            catch (Exception ex) when (IsPortGone(ex))
+            {
+                ReportLinkLost(ex);
+            }
             catch (Exception ex)
             {
                 CallGuiHandle(new CommandPacket(
@@ -335,175 +352,6 @@ namespace DynamiX_HMI.Serial
             //}
         }
         //private int testCounter = 0;
-
-
-
-        /////////////////////////////////////
-        ///            OLD CODE :         ///
-        /////////////////////////////////////
-        public void LinkHandler(Action<string> refDelegate)
-        {
-            guiDelegate = refDelegate;
-        }
-
-        public void LinkListHandler(Action<List<int>> refDelegate)
-        {
-            guiDelegateList = refDelegate;
-        }
-
-        //---------------------------------------------------
-        // UI interface and communication
-        //---------------------------------------------------
-        private void GuiDataSend(string payload)
-        {
-            if(guiDelegate != null)
-            {
-                guiDelegate(payload);
-            }
-        }
-        private void GuiDataSend(List<int> payload)
-        {
-            if(guiDelegateList != null)
-            {
-                guiDelegateList(payload);
-            }
-        }
-
-        /// <summary>
-        /// Delegate fuction to be passed then used by the GUI
-        /// </summary>
-        /// <param name="payload"></param>
-        public void GuiDataHandle(string payload)
-        {
-            //Invoke(this.GuiDataParser, payload);
-            GuiDataParser(payload);
-        }
-
-        public void GuiReconnectHandle(string portName, int baudRate)
-        {
-            Reconnect();
-        }
-
-        //---------------------------------------------------
-        // Serial interface and communication
-        //---------------------------------------------------
-        /// <summary>
-        /// Send to serial
-        /// </summary>
-        private void SerialDataSender(string data)
-        {
-            if (sPort.IsOpen)
-            {
-                sPort.Write(data);
-            }
-            else
-            {
-                // attempt auto-connect
-            }
-        }
-
-        /// <summary>
-        /// Recieve from serial
-        /// </summary>
-        private void SerialDataHandle(object sender, SerialDataReceivedEventArgs e)
-        {
-            sender.GetType();
-
-            int readSize = sPort.BytesToRead;
-            if (readSize == -1)
-            {
-                // TODO: handle the case
-            }
-            if (readSize < 9)
-            {
-                return; // wait until there's more to read
-            }
-            byte[] arr = new byte[readSize];
-            sPort.Read(arr, 0, readSize);
-            //serialDecoder.Decode(arr);
-
-            // code for testing:
-            List<int> intArr = arr.Select(n => (int)n).ToList(); // convert bytes to int
-            if(intArr.Contains('\n'))
-            {
-                serialDecoder.Decode(serialDecoder.MockTransmission());
-                if (serialDecoder.TryGetPoints(out List<DataPointRaw> points)) {
-                    //TestUpdateText("tested " + points[readSize % points.Count].force.ToString() + " " + readSize.ToString());
-                }
-                //TestUpdateText("tested " + readSize.ToString());
-            }
-            SerialByteAccumulator(intArr);
-        }
-
-        //---------------------------------------------------
-        // Parsers
-        //---------------------------------------------------
-        private void GuiDataParser(string payload)
-        {
-            // just forward the info for now
-            SerialDataSender(payload);
-        }
-
-        List<int> accumulator = new List<int>();
-        private void SerialByteAccumulator(List<int> data)
-        {
-            foreach (int b in data)
-            {
-                if ((char)b == '\n')
-                {
-                    // we've hit the splitter character, send data to GUI
-                    //GuiDataSend("payload size = " + parsingBuff.Count.ToString());
-                    SerialDataParser(accumulator);
-                    accumulator = new List<int>();
-                    continue;
-                }
-
-                accumulator.Add(b);
-            }
-        }
-
-        //List<int> parsingBuff = new List<int>();
-
-        private void SerialDataParser(List<int> payload)
-        {
-            if(payload.Count != 64)
-            {
-                //GuiDataSend("payload size = " + payload.Count.ToString());
-                return;
-            }
-            //GuiDataSend(payload);
-            //return;
-
-            List<int> parsed = new List<int>();
-
-            string ret = "";
-            for (int i = 0; i < 16; i++)
-            {
-                int val = 0;
-                for (int j = 0; j < 4; j++)
-                {
-                    // convert 4 bytes to 1 int
-                    val |= payload[i * 4 + j] << (3 - j) * 8;
-                }
-                parsed.Add(val);
-
-                ret += val.ToString() + " ";
-                // transform the value in a series of space to make a cheap graph
-                //for (int s = 0; s < val; s += 10)
-                //{
-                //    ret += " ";
-                //}
-                //ret += "|\n";
-            }
-            ret += "\n";
-
-            GuiDataSend(parsed);
-            GuiDataSend(ret);
-
-            // just forward the info for now
-            //string str = "payload size = " + payload.Count.ToString();
-            //GuiDataSend(str);
-        }
 
     }
 }

@@ -1,4 +1,5 @@
 #include "state_machine.h"
+#include <algorithm>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -21,7 +22,8 @@ const char* faultName(FaultReason reason) {
         case FaultReason::CycleTimeout:     return "no cycles detected";
         case FaultReason::ForceFailsafe:    return "excessive force";
         case FaultReason::StrokeNotFound:   return "stroke not found";
-        case FaultReason::SafetyCircuit:    return "safety circuit open";
+        case FaultReason::SafetyCircuit:    return "safety circuit triggered";
+        case FaultReason::AdcFault:         return "internal measurement error";
     }
     return "unknown";
 }
@@ -29,21 +31,23 @@ const char* faultName(FaultReason reason) {
 const char* stateName(State state) {
     switch (state) {
         case State::Idle:        return "idle";
-        case State::Panic:       return "panic";
+        case State::Panic:       return "stopped for safety";
         case State::Armed:       return "armed";
         case State::Calibration: return "calibrating";
         case State::Operating:   return "running";
-        case State::Tar:         return "TAR";
+        case State::BottomOut:   return "bottoming out";
     }
     return "unknown";
 }
 
-bool atRail(int32_t value) {
-    return value >= INT24_MAX - ADC_RAIL_MARGIN || value <= INT24_MIN + ADC_RAIL_MARGIN;
+// How long a step may go without completing a cycle, from its cycle time.
+uint32_t cycleTimeoutMs(uint32_t periodUs) {
+    const uint32_t scaled = CYCLE_TIMEOUT_CYCLES * (periodUs / 1000);
+    return scaled > CYCLE_TIMEOUT_MIN_MS ? scaled : CYCLE_TIMEOUT_MIN_MS;
 }
 
-long newtons(int64_t counts) {
-    return (long)((float)counts * FORCE_NEWTON_PER_COUNT);
+bool atRail(int32_t value) {
+    return value >= INT24_MAX - ADC_RAIL_MARGIN || value <= INT24_MIN + ADC_RAIL_MARGIN;
 }
 
 } // namespace
@@ -93,13 +97,16 @@ void StateMachine::handleCommand(const Command& command, uint32_t nowMs) {
             prepareDrive();
             gui_->send(Cmd::ESP_good_connection);
             if (state_ == State::Panic) { // tell the new GUI why nothing works
-                report(Cmd::ESP_error, "PANIC: %s (press the reset button on the machine)",
+                report(Cmd::ESP_error, "Safety active: %s (Rearm clears it once the cause is gone)",
                        faultName(panicReason_));
                 gui_->send(Cmd::ESP_emergency);
             }
             break;
         case Cmd::GUI_abort:
             abort();
+            break;
+        case Cmd::GUI_rearm:
+            onRearm(nowMs);
             break;
         case Cmd::GUI_run_request:
             onRunRequest(command, nowMs);
@@ -113,11 +120,8 @@ void StateMachine::handleCommand(const Command& command, uint32_t nowMs) {
         case Cmd::GUI_run_start:
             onRunStart(nowMs);
             break;
-        case Cmd::GUI_TAR_request:
-            onTarRequest(/*measureEmptyLoad=*/true, nowMs);
-            break;
         case Cmd::GUI_bottom_out:
-            onTarRequest(/*measureEmptyLoad=*/false, nowMs);
+            onBottomOutRequest(nowMs);
             break;
         case Cmd::GUI_set_rpm:
             onDebugDriveFrame(command);
@@ -132,6 +136,32 @@ void StateMachine::handleCommand(const Command& command, uint32_t nowMs) {
             report(Cmd::ESP_error, "Unknown command %u", (unsigned)command.flag);
             break;
     }
+}
+
+bool StateMachine::takeAdcCheckRequest() {
+    const bool requested = adcCheckRequested_;
+    adcCheckRequested_ = false;
+    return requested;
+}
+
+void StateMachine::onAdcRecovered(const AdcRecovery& recovery, uint32_t nowMs) {
+    if (inMotionState() && !recovery.requested) {
+        enterPanic(FaultReason::AdcFault);
+    }
+    // A failing ADC board can repair itself many times a second: tell the GUI once per period.
+    if (adcReported_ && nowMs - adcReportedMs_ < ADC_RECOVERY_REPORT_MS) {
+        return;
+    }
+    adcReported_ = true;
+    adcReportedMs_ = nowMs;
+    if (state_ != State::Panic) { // a safety stop already said it
+        report(Cmd::ESP_error, "Internal error detected, recent measurements might be incorrect. "
+                               "No action needed, system recovered.");
+    }
+    const uint8_t* r = recovery.found;
+    report(Cmd::ESP_debug, "ADC registers were wrong (repair %lu): status %02X mux %02X adcon %02X drate %02X io %02X "
+                           "offset %02X%02X%02X gain %02X%02X%02X",
+           (unsigned long)recovery.count, r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], r[9], r[10]);
 }
 
 void StateMachine::onSample(const SensorSample& sample, uint32_t nowMs) {
@@ -154,8 +184,8 @@ void StateMachine::onSample(const SensorSample& sample, uint32_t nowMs) {
         case State::Operating:
             updateOperating(sample, nowMs);
             break;
-        case State::Tar:
-            updateTar(nowMs);
+        case State::BottomOut:
+            updateBottomOutState(nowMs);
             break;
         default:
             break;
@@ -169,10 +199,23 @@ void StateMachine::tick(uint32_t nowMs) {
     if (nowMs - lastLiveDataMs_ >= HEARTBEAT_PERIOD_MS) {
         lastLiveDataMs_ = nowMs;
         sendLiveData(nowMs);
+        if (state_ == State::Panic) {
+            // Said again with every live data message: a GUI that missed the first one (or was
+            // somewhere else in its states) is back in its Safety state within 200 ms.
+            gui_->send(Cmd::ESP_emergency);
+        }
     }
     if (inMotionState() && !sensorAlive(nowMs)) {
         enterPanic(FaultReason::SensorStalled, "no sample for %lu ms", (unsigned long)(nowMs - lastSampleMs_));
         return;
+    }
+    if (rearmPending_) {
+        if (state_ != State::Panic) {
+            rearmPending_ = false;
+        } else if (nowMs - rearmSinceMs_ >= SAFETY_REARM_WAIT_MS) {
+            rearmPending_ = false;
+            report(Cmd::ESP_error, "Rearm failed: the safety circuit is still triggered (e-stop pressed or door open?)");
+        }
     }
     if (state_ == State::Armed && nowMs - armedSinceMs_ >= ARMED_TIMEOUT_MS) {
         denyRun("Run cancelled: not started within %lu s", (unsigned long)(ARMED_TIMEOUT_MS / 1000));
@@ -189,7 +232,7 @@ void StateMachine::onRunRequest(const Command& command, uint32_t nowMs) {
         return;
     }
     if (safety_ != Safety::Closed) {
-        denyRun("Run refused: safety circuit open (press the reset button on the machine)");
+        denyRun("Run refused: safety circuit triggered (close the door, release the e-stop, then Rearm)");
         return;
     }
     const unsigned count = command.payloadSize >= 1 ? command.payload[0] : 0;
@@ -206,6 +249,7 @@ void StateMachine::onRunRequest(const Command& command, uint32_t nowMs) {
     stepsReceived_ = 0;
     state_ = State::Armed;
     armedSinceMs_ = nowMs;
+    adcCheckRequested_ = true;
     gui_->send(Cmd::ESP_run_accepted);
 }
 
@@ -223,6 +267,30 @@ void StateMachine::onCalibrate(uint32_t nowMs) {
     turnFinder_.start(STROKE_TURN_HYSTERESIS_COUNTS, STROKE_MIN_RANGE_COUNTS);
     calibrationPhase_ = CalibrationPhase::FindStroke;
     report(Cmd::ESP_debug, "Calibration: looking for the stroke");
+}
+
+// GUI_rearm: the operator's reset button. Resets the drive's fault (the same as the yellow button
+// on the machine) and acknowledges a safety stop. It only works if the cause is gone: the drive's
+// ready relay, i.e. the safety circuit, must close. If it already is closed the stop ends at once;
+// if not, the ESP waits SAFETY_REARM_WAIT_MS for the drive to close it (onSafetyInput leaves the
+// stop when it does) and then says that it couldn't. The motor never starts by itself.
+void StateMachine::onRearm(uint32_t nowMs) {
+    if (state_ != State::Panic) { // the GUI is out of step: nothing to clear, tell it so
+        report(Cmd::ESP_debug, "Rearm: the machine isn't stopped for safety");
+        gui_->send(Cmd::ESP_emergency_clear);
+        return;
+    }
+    if (!drive_->resetFault()) {
+        report(Cmd::ESP_error, "Rearm: drive reset not sent");
+    }
+    panicNeedsGui_ = false; // the operator acknowledged the stop
+    if (safety_ == Safety::Closed) {
+        leavePanic();
+        return;
+    }
+    rearmPending_ = true;
+    rearmSinceMs_ = nowMs;
+    report(Cmd::ESP_message, "Rearm: drive reset sent, waiting for the safety circuit to close");
 }
 
 // Accepted in any state: the window only depends on the load cell, and a
@@ -272,7 +340,7 @@ void StateMachine::onRunStart(uint32_t nowMs) {
         return;
     }
     if (!strokeKnown_) {
-        denyRun("Run refused: the stroke isn't known (calibrate or TAR first)");
+        denyRun("Run refused: the stroke isn't known");
         return;
     }
     if (!sensorAlive(nowMs)) {
@@ -282,35 +350,29 @@ void StateMachine::onRunStart(uint32_t nowMs) {
     startRun(nowMs);
 }
 
-// A refused TAR is answered with ESP_run_denied too: the GUI waits in its Tar
-// state for either that or the ESP_tar_data at the end of the TAR.
-void StateMachine::onTarRequest(bool measureEmptyLoad, uint32_t nowMs) {
-    const char* what = measureEmptyLoad ? "TAR" : "Bottom out";
+// GUI_bottom_out: find the stroke, then park the yoke at the bottom. The force is
+// only read for the force failsafe (the load cell's tare is the GUI's business). A
+// refused request is answered with ESP_run_denied too: the GUI waits in its
+// BottomOut state for either that or the ESP_bottom_out_data at the end.
+void StateMachine::onBottomOutRequest(uint32_t nowMs) {
     if (state_ != State::Idle) {
-        report(Cmd::ESP_error, "%s refused: the machine is %s", what, stateName(state_));
+        report(Cmd::ESP_error, "Bottom out refused: the machine is %s", stateName(state_));
         gui_->send(Cmd::ESP_run_denied);
         return;
     }
-    if (refuseIfSafetyOpen(what)) {
+    if (refuseIfSafetyOpen("Bottom out")) {
         gui_->send(Cmd::ESP_run_denied);
         return;
     }
     if (!sensorAlive(nowMs)) {
-        report(Cmd::ESP_error, "%s refused: no data from the sensors", what);
+        report(Cmd::ESP_error, "Bottom out refused: no data from the sensors");
         gui_->send(Cmd::ESP_run_denied);
         return;
     }
-    stopMotor(); // nothing turns while the empty load is measured
-    enterMotionState(State::Tar, nowMs);
-    tarMeasuresEmptyLoad_ = measureEmptyLoad;
-    if (measureEmptyLoad) {
-        report(Cmd::ESP_message, "TAR: measuring the empty load (the bench must be empty)");
-        restForce_.start(nowMs, TAR_SETTLE_MS, TAR_EMPTY_LOAD_SAMPLES);
-        tarPhase_ = TarPhase::EmptyLoad;
-    } else {
-        report(Cmd::ESP_message, "Bottom out: looking for the stroke");
-        startTarMotion(nowMs);
-    }
+    adcCheckRequested_ = true;
+    enterMotionState(State::BottomOut, nowMs);
+    report(Cmd::ESP_message, "Bottom out: looking for the stroke");
+    startStrokeSearchMotion(nowMs);
 }
 
 void StateMachine::onDebugDriveFrame(const Command& command) {
@@ -370,7 +432,7 @@ bool StateMachine::safetyChecksPass() {
         return false;
     }
     if (FORCE_FAILSAFE_ENABLED) {
-        // raw reading, not relative to the TAR (see DEFAULT_FORCE_LIMIT_COUNTS)
+        // raw reading, not relative to the GUI's tare (see DEFAULT_FORCE_LIMIT_COUNTS)
         const bool over = force_ > forceMax_ || force_ < forceMin_;
         if (overloadInARow_.update(over, SAFETY_CONSECUTIVE_SAMPLES)) {
             enterPanic(FaultReason::ForceFailsafe, "force %ld counts, window %ld to %ld",
@@ -460,11 +522,9 @@ void StateMachine::updateOperating(const SensorSample& sample, uint32_t nowMs) {
     switch (runPhase_) {
         case RunPhase::SpeedingUp:
             if (!speedSettle_.update(position_, sample.timeUs)) {
-                uint32_t timeoutMs = SPEEDUP_TIMEOUT_MS;
-                const uint32_t slowCycles = SETTLE_TIMEOUT_CYCLES * (speedSettle_.expectedPeriodUs() / 1000);
-                if (slowCycles > timeoutMs) {
-                    timeoutMs = slowCycles; // a slow speed needs several of its (long) cycles
-                }
+                // The drive's ramp, then several of the step's own cycles to show the speed is steady:
+                // those are long at a slow speed, so the wait grows with it.
+                const uint32_t timeoutMs = SPEEDUP_TIMEOUT_MS + SETTLE_TIMEOUT_CYCLES * (speedSettle_.expectedPeriodUs() / 1000);
                 if (nowMs - phaseStartMs_ >= timeoutMs) {
                     enterPanic(FaultReason::DriveFault, "yoke didn't settle at %u.%02u Hz (cycle %lu ms, expected %lu ms)",
                                (unsigned)(step.targetCentiHz / 100), (unsigned)(step.targetCentiHz % 100),
@@ -484,6 +544,7 @@ void StateMachine::updateOperating(const SensorSample& sample, uint32_t nowMs) {
             cycleCounter_.start(strokeMin_, strokeMax_, CYCLE_LOW_PERCENT, CYCLE_HIGH_PERCENT);
             cyclesDone_ = 0;
             lastCycleMs_ = nowMs;
+            cycleTimeoutMs_ = cycleTimeoutMs(std::max(speedSettle_.expectedPeriodUs(), speedSettle_.measuredPeriodUs()));
             runPhase_ = RunPhase::Counting;
             report(Cmd::ESP_debug, "Step %u at speed, counting %u cycles", (unsigned)(stepIndex_ + 1),
                    (unsigned)step.cycles);
@@ -503,9 +564,9 @@ void StateMachine::updateOperating(const SensorSample& sample, uint32_t nowMs) {
             }
             if (cyclesDone_ >= step.cycles) {
                 finishStep(runUs, nowMs);
-            } else if (nowMs - lastCycleMs_ >= CYCLE_TIMEOUT_MS) {
-                enterPanic(FaultReason::CycleTimeout, "step %u, %u of %u cycles", (unsigned)(stepIndex_ + 1),
-                           (unsigned)cyclesDone_, (unsigned)step.cycles);
+            } else if (nowMs - lastCycleMs_ >= cycleTimeoutMs_) {
+                enterPanic(FaultReason::CycleTimeout, "step %u, %u of %u cycles, none for %lu ms", (unsigned)(stepIndex_ + 1),
+                           (unsigned)cyclesDone_, (unsigned)step.cycles, (unsigned long)(nowMs - lastCycleMs_));
             }
             return;
         }
@@ -515,20 +576,9 @@ void StateMachine::updateOperating(const SensorSample& sample, uint32_t nowMs) {
     }
 }
 
-void StateMachine::updateTar(uint32_t nowMs) {
-    switch (tarPhase_) {
-        case TarPhase::EmptyLoad:
-            if (!restForce_.update(force_, nowMs)) {
-                return;
-            }
-            emptyLoad_ = restForce_.value();
-            emptyLoadKnown_ = true;
-            report(Cmd::ESP_message, "TAR: empty load %ld counts (~%ld N), looking for the stroke",
-                   (long)emptyLoad_, newtons(emptyLoad_));
-            startTarMotion(nowMs);
-            return;
-
-        case TarPhase::FindStroke:
+void StateMachine::updateBottomOutState(uint32_t nowMs) {
+    switch (bottomOutRequestPhase_) {
+        case BottomOutRequestPhase::FindStroke:
             strokeFinder_.update(position_, nowMs);
             switch (strokeFinder_.result(nowMs)) {
                 case StrokeFinder::Result::Searching:
@@ -541,16 +591,16 @@ void StateMachine::updateTar(uint32_t nowMs) {
                     break;
             }
             setStroke(strokeFinder_.min(), strokeFinder_.max());
-            report(Cmd::ESP_debug, "TAR: stroke %ld to %ld, going to the bottom", (long)strokeMin_,
+            report(Cmd::ESP_debug, "Bottom out: stroke %ld to %ld, going to the bottom", (long)strokeMin_,
                    (long)strokeMax_);
             if (startBottomOut(nowMs)) {
-                tarPhase_ = TarPhase::BottomOut;
+                bottomOutRequestPhase_ = BottomOutRequestPhase::Park;
             }
             return;
 
-        case TarPhase::BottomOut:
+        case BottomOutRequestPhase::Park:
             if (updateBottomOut(nowMs) == Progress::Done) {
-                finishTar();
+                finishBottomOutRequest();
             }
             return;
     }
@@ -648,29 +698,23 @@ void StateMachine::finishCalibration(uint32_t nowMs) {
 }
 
 // =============================================================================
-// TAR
+// Bottom out request
 // =============================================================================
 
-bool StateMachine::startTarMotion(uint32_t nowMs) {
-    if (!startMotor(TAR_CENTIHZ)) {
+bool StateMachine::startStrokeSearchMotion(uint32_t nowMs) {
+    if (!startMotor(BOTTOM_OUT_SEARCH_CENTIHZ)) {
         return false;
     }
     startStrokeSearch(nowMs);
-    tarPhase_ = TarPhase::FindStroke;
+    bottomOutRequestPhase_ = BottomOutRequestPhase::FindStroke;
     return true;
 }
 
-// The report says where the yoke really stopped, to tune TAR_STOP_PERMILLE.
-void StateMachine::finishTar() {
-    const double stopSentPercent = TAR_STOP_PERMILLE / 10.0;
-    if (tarMeasuresEmptyLoad_) {
-        report(Cmd::ESP_message, "TAR done: empty load %ld counts, stopped at %.1f%% of the stroke "
-               "(stop sent at %.1f%%, 100%% = bottom)", (long)emptyLoad_, bottomPercent(), stopSentPercent);
-    } else {
-        report(Cmd::ESP_message, "Bottom out done: stopped at %.1f%% of the stroke "
-               "(stop sent at %.1f%%, 100%% = bottom)", bottomPercent(), stopSentPercent);
-    }
-    sendTarData(tarMeasuresEmptyLoad_ ? emptyLoad_ : forceAverage_.value());
+// The report says where the yoke really stopped, to tune BOTTOM_OUT_STOP_PERMILLE.
+void StateMachine::finishBottomOutRequest() {
+    report(Cmd::ESP_message, "Bottom out done: stopped at %.1f%% of the stroke "
+           "(stop sent at %.1f%%, 100%% = bottom)", bottomPercent(), BOTTOM_OUT_STOP_PERMILLE / 10.0);
+    sendBottomOutData();
     goIdle();
 }
 
@@ -681,7 +725,7 @@ void StateMachine::finishTar() {
 // Parks the yoke at the bottom. First the motor slows to BOTTOM_OUT_CENTIHZ
 // (from whatever it turns at: after a fast run that takes a while) and the drive
 // has to REPORT that speed. Only then is the stop point armed: the stop is sent
-// when the yoke passes TAR_STOP_PERMILLE on its way down, and the motor still
+// when the yoke passes BOTTOM_OUT_STOP_PERMILLE on its way down, and the motor still
 // turns a little while it decelerates, the less the slower it was turning. The
 // stroke must be known and the motor running.
 bool StateMachine::startBottomOut(uint32_t nowMs) {
@@ -722,7 +766,7 @@ StateMachine::Progress StateMachine::updateBottomOut(uint32_t nowMs) {
             }
             report(Cmd::ESP_debug, "Bottom out: at %u.%02u Hz, looking for the stop point",
                    (unsigned)(BOTTOM_OUT_CENTIHZ / 100), (unsigned)(BOTTOM_OUT_CENTIHZ % 100));
-            approach_.start(strokeMin_, strokeMax_, BOTTOM_AT_HIGH_POSITION, TAR_STOP_PERMILLE);
+            approach_.start(strokeMin_, strokeMax_, BOTTOM_AT_HIGH_POSITION, BOTTOM_OUT_STOP_PERMILLE);
             startPhaseClock(nowMs);
             bottomOutPhase_ = BottomOutPhase::Seek;
             return Progress::Busy;
@@ -735,7 +779,7 @@ StateMachine::Progress StateMachine::updateBottomOut(uint32_t nowMs) {
                 bottomOutPhase_ = BottomOutPhase::Stopping;
                 return Progress::Busy;
             }
-            if (nowMs - phaseStartMs_ >= TAR_SEEK_TIMEOUT_MS) {
+            if (nowMs - phaseStartMs_ >= BOTTOM_OUT_SEEK_TIMEOUT_MS) {
                 enterPanic(FaultReason::CycleTimeout, "never reached the bottom out stop point");
                 return Progress::Failed;
             }
@@ -756,7 +800,7 @@ StateMachine::Progress StateMachine::updateBottomOut(uint32_t nowMs) {
             return Progress::Busy;
 
         case BottomOutPhase::Settle:
-            return nowMs - phaseStartMs_ >= TAR_STOPPED_SETTLE_MS ? Progress::Done : Progress::Busy;
+            return nowMs - phaseStartMs_ >= BOTTOM_OUT_STOPPED_SETTLE_MS ? Progress::Done : Progress::Busy;
     }
     return Progress::Busy;
 }
@@ -782,28 +826,22 @@ void StateMachine::goIdle() {
 }
 
 // GUI_abort and GUI_check_connection: stop everything, from any state. A
-// Panic is acknowledged too, but only left once the safety circuit is
-// closed: the drive can only be re-armed by the reset button on the machine.
+// safety stop stays: only GUI_rearm and the machine's reset button leave it.
 void StateMachine::abort() {
     if (state_ == State::Operating) {
         gui_->flushPoints(); // the points up to the stop are worth seeing
     }
-    if (state_ != State::Panic) {
-        goIdle();
+    if (state_ == State::Panic) {
+        stopMotor();
         return;
     }
-    stopMotor();
-    panicNeedsGui_ = false;
-    if (safety_ == Safety::Closed) {
-        leavePanic();
-    } else {
-        report(Cmd::ESP_error, "Still in panic: safety circuit open (press the reset button on the machine)");
-    }
+    goIdle();
 }
 
 void StateMachine::leavePanic() {
+    rearmPending_ = false;
     goIdle();
-    report(Cmd::ESP_message, "Panic cleared");
+    report(Cmd::ESP_message, "Safety cleared");
     gui_->send(Cmd::ESP_emergency_clear);
 }
 
@@ -816,8 +854,8 @@ void StateMachine::prepareDrive() {
 }
 
 // The drive's ready relay, debounced: open for SAFETY_TRIP_MS opens the
-// circuit (Panic), closed for SAFETY_CLEAR_MS closes it. A Panic caused by the
-// circuit clears when it closes: the reset button is the acknowledgement.
+// circuit (safety stop), closed for SAFETY_CLEAR_MS closes it. A stop caused by the
+// circuit clears when it closes: the reset button (or GUI_rearm) is the acknowledgement.
 void StateMachine::onSafetyInput(bool ready, uint32_t nowMs) {
     if (ready != safetyRaw_) {
         safetyRaw_ = ready;
@@ -829,7 +867,7 @@ void StateMachine::onSafetyInput(bool ready, uint32_t nowMs) {
         if (state_ == State::Panic) {
             panicNeedsGui_ = false; // the reset button will acknowledge both
             panicReason_ = FaultReason::SafetyCircuit;
-            report(Cmd::ESP_error, "Safety circuit opened (e-stop, door or drive fault)");
+            report(Cmd::ESP_error, "Safety circuit triggered again (e-stop, door or drive fault)");
         } else {
             enterPanic(FaultReason::SafetyCircuit, "e-stop, door or drive fault");
         }
@@ -849,7 +887,7 @@ bool StateMachine::refuseIfSafetyOpen(const char* what) {
     if (safety_ == Safety::Closed) {
         return false;
     }
-    report(Cmd::ESP_error, "%s refused: safety circuit open (press the reset button on the machine)", what);
+    report(Cmd::ESP_error, "%s refused: safety circuit triggered (close the door, release the e-stop, then Rearm)", what);
     return true;
 }
 
@@ -890,10 +928,15 @@ void StateMachine::enterPanic(FaultReason reason, const char* fmt, ...) {
         vsnprintf(detail, sizeof(detail), fmt, args);
         va_end(args);
     }
-    if (detail[0] != '\0') {
-        report(Cmd::ESP_error, "PANIC: %s (%s)", faultName(reason), detail);
+    if (reason == FaultReason::AdcFault) {
+        report(Cmd::ESP_error, "Internal measurement error, the data may be invalid. Please restart your last action.");
+    } else if (reason == FaultReason::SafetyCircuit) {
+        report(Cmd::ESP_error, "Safety circuit triggered%s%s%s", detail[0] != '\0' ? " (" : "", detail,
+               detail[0] != '\0' ? ")" : "");
+    } else if (detail[0] != '\0') {
+        report(Cmd::ESP_error, "Safety stop: %s (%s)", faultName(reason), detail);
     } else {
-        report(Cmd::ESP_error, "PANIC: %s", faultName(reason));
+        report(Cmd::ESP_error, "Safety stop: %s", faultName(reason));
     }
     gui_->send(Cmd::ESP_emergency);
     if (was == State::Calibration) {
@@ -965,18 +1008,17 @@ void StateMachine::sendCalibrationData() {
     gui_->send(Cmd::ESP_calibration_data, payload, sizeof(payload));
 }
 
-// ESP_tar_data: [stroke min][stroke max][force], 24-bit raw counts.
-void StateMachine::sendTarData(int32_t force) {
-    uint8_t payload[9];
+// ESP_bottom_out_data: [stroke min][stroke max], 24-bit raw counts.
+void StateMachine::sendBottomOutData() {
+    uint8_t payload[6];
     writeInt24BE(strokeMin_, payload);
     writeInt24BE(strokeMax_, payload + 3);
-    writeInt24BE(clampInt24(force), payload + 6);
-    gui_->send(Cmd::ESP_tar_data, payload, sizeof(payload));
+    gui_->send(Cmd::ESP_bottom_out_data, payload, sizeof(payload));
 }
 
 // ESP_live_data: [position][stroke min][stroke max][force][temperature],
 // 24-bit: raw counts, temperature in 0.01 degC. Zeros for what isn't known:
-// no stroke before a TAR or a calibration, no sensor values while the ADC
+// no stroke before a bottom out or a calibration, no sensor values while the ADC
 // isn't delivering, no valid temperature read for a second.
 void StateMachine::sendLiveData(uint32_t nowMs) {
     const bool sensors = sensorAlive(nowMs);
@@ -997,7 +1039,7 @@ void StateMachine::report(uint8_t flag, const char* fmt, ...) {
 }
 
 bool StateMachine::inMotionState() const {
-    return state_ == State::Calibration || state_ == State::Operating || state_ == State::Tar;
+    return state_ == State::Calibration || state_ == State::Operating || state_ == State::BottomOut;
 }
 
 bool StateMachine::sensorAlive(uint32_t nowMs) const {

@@ -263,6 +263,12 @@ namespace DynamiX_HMI.Menus
             Commit(label + " changed");
         }
 
+        /// <summary> A setting was changed from outside the grid (the checkboxes above the graphs): same as an edit in it. </summary>
+        public void SettingChangedElsewhere(string what)
+        {
+            Commit(what);
+        }
+
         /// <summary> Validates, saves the file, updates the force limit on the ESP32, and tells the rest of the program. </summary>
         private void Commit(string what)
         {

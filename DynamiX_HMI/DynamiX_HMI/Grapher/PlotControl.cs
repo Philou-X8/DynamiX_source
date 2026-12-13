@@ -244,7 +244,7 @@ namespace DynamiX_HMI.Grapher
                 {
                     if (string.IsNullOrEmpty(s.Name) || shown++ >= 14) continue;
                     SizeF sz = g.MeasureString(s.Name, small);
-                    float lx = area.Right - sz.Width - 34;
+                    float lx = area.Left + 8;
                     using (var bg = new SolidBrush(Color.FromArgb(215, 255, 255, 255))) g.FillRectangle(bg, lx - 2, ly - 1, sz.Width + 32, sz.Height + 1);
                     using (var pen = new Pen(s.Color, 2.5f)) g.DrawLine(pen, lx, ly + sz.Height / 2, lx + 20, ly + sz.Height / 2);
                     g.DrawString(s.Name, small, text, lx + 24, ly);

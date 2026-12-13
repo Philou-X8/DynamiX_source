@@ -35,10 +35,28 @@ public:
     // Returns false if the conversion didn't finish in time.
     bool convert(uint8_t mux, uint8_t adcon, int32_t& value);
 
+    // STATUS through FSC2, read in one go.
+    static constexpr uint8_t REGISTER_COUNT = 11;
+
+    // Reads the 11 registers (into 'regs') and compares the ones that must
+    // not change with what begin() left: STATUS, DRATE, the I/O directions and
+    // the calibration. MUX and ADCON are rewritten by every convert(), so a
+    // wrong one heals by itself and isn't compared. Returns false if the chip
+    // lost any of them. Same task as convert(), between two conversions.
+    bool registersIntact(uint8_t regs[REGISTER_COUNT]);
+
+    // Writes the configuration back without a reset or a new self-calibration
+    // (the calibration is what begin() read after its own): about 0.3 ms.
+    // Returns false if the registers still don't read back right, and the
+    // chip needs a full begin().
+    bool restoreRegisters();
+
 private:
     void sendCommand(uint8_t command);
     uint8_t readRegister(uint8_t reg);
+    void readRegisters(uint8_t first, uint8_t* out, uint8_t count);
     void writeRegister(uint8_t reg, uint8_t value);
+    void writeRegisters(uint8_t first, const uint8_t* values, uint8_t count);
     int32_t readData();
     bool waitDrdyLow(uint32_t timeoutMs);
     void select();
@@ -51,4 +69,7 @@ private:
     Settings settings_{};
     void* task_ = nullptr;          // TaskHandle_t woken by the DRDY interrupt
     bool interruptAttached_ = false;
+    // IO, OFC0-2, FSC0-2 as they were after begin()'s self-calibration: what
+    // registersIntact() compares with and restoreRegisters() writes back.
+    uint8_t saved_[7] = {};
 };

@@ -30,22 +30,25 @@ namespace DynamiX_HMI
         private MachineController machineController;
         private Logger logger;
 
-        private bool machineConnected; // TODO: move this to machineController like the live graph flag
-
         // Heartbeat, both ways, from one timer on the UI thread (so a frozen GUI stops pinging):
-        //  - GUI -> ESP: GUI_heartbeat every HeartbeatPeriodMs. The ESP stops the motor after 300 ms of
-        //    silence (GUI_TIMEOUT_MS in config.h): a late tick is a stopped run.
+        //  - GUI -> ESP: GUI_heartbeat every HeartbeatPeriodMs. The ESP stops the motor after 1000 ms of
+        //    silence (GUI_TIMEOUT_MS in config.h): five missed pings in a row stop the run.
         //  - ESP -> GUI: the ESP sends live data every 200 ms, in every state. Nothing from it for
         //    EspTimeoutMs and the port is closed and the machine goes to Disconnected.
         private const int HeartbeatPeriodMs = 200;
         private const int EspTimeoutMs = 1000;
         private System.Windows.Forms.Timer heartbeatTimer;
 
-        // What the ESP32 measured, kept for the next run: the TAR (empty load, stroke) and the calibration cycle
+        // What was measured, kept for the next run: the tare (the force with nothing moving, from the live data) and
+        // the calibration cycle
         private RunCalibration runCalibration = new RunCalibration();
-        private double tarStrokeMm; // 0 = no TAR yet
-        // Calibration stroke may differ from the TAR stroke by this fraction before we warn
-        private const float StrokeMismatchTolerance = 0.05f;
+        // The last stroke measured by the ESP32, by a bottom out or a run's calibration (0 = none yet)
+        private double strokeMm;
+        // A new stroke further than this fraction from the last one is reported as an error (the run goes on)
+        private const double StrokeChangeLimit = 0.10;
+        // The last seconds of the force while idle, for the TAR button
+        private readonly TareBuffer tareBuffer = new TareBuffer();
+        private readonly System.Diagnostics.Stopwatch tareClock = System.Diagnostics.Stopwatch.StartNew();
         private float temperatureData;
         private readonly ToolTip projectTip = new ToolTip();
 
@@ -57,10 +60,13 @@ namespace DynamiX_HMI
             mainSplitContainerRight.SplitterMoved += (s, e) => ActiveControl = null;
 
             // Backend setup
-            machineConnected = false;
-
             serialController = new SerialController();
             serialController.SetGuiHandle(HandleSerialData, HandleSerialCommand);
+            // a write or a read failed: the cable was pulled. Raised on whatever thread noticed.
+            serialController.LinkLost += reason =>
+            {
+                try { BeginInvoke(() => EspLost(reason)); } catch { }
+            };
             serialPanel.BindSerialController(serialController);
             serialPanel.SetGuiHandle(HandleSerialCommand);
 
@@ -96,8 +102,11 @@ namespace DynamiX_HMI
             optionPanel1.Visible = false;
             rightGridLayout.RowStyles[1].Height = 0;
             optionPanel1.SettingsChanged += OnSettingsChanged;
-            mainSplitContainerRight.SplitterDistance = Math.Max(200, mainSplitContainerRight.Width - 340); // room for the run list
-            mainSplitContainerLeft.SplitterDistance = Math.Max(mainSplitContainerLeft.Panel1MinSize, 345); // room for the sequence table
+            graphPanel1.AnalysisOptionChanged += optionPanel1.SettingChangedElsewhere; // saves, refreshes the grid, redoes the analysis
+
+            // auto-resize left and right panels to fit content
+            //mainSplitContainerRight.SplitterDistance = Math.Max(200, mainSplitContainerRight.Width - 340); // room for the run list
+            //mainSplitContainerLeft.SplitterDistance = Math.Max(mainSplitContainerLeft.Panel1MinSize, 345); // room for the sequence table
 
 
 
@@ -106,7 +115,7 @@ namespace DynamiX_HMI
             heartbeatTimer.Tick += new EventHandler(HeartbeatTimer_Tick);
             heartbeatTimer.Start(); // always on: it only does something while the machine is connected
 
-
+            EnterStateDisconnected();
         }
 
 
@@ -149,6 +158,8 @@ namespace DynamiX_HMI
                 case CommandFlags.GUI_force_reboot:
                     logger.SetMessage("Rebooting ESP32");
                     serialController.SendGuiCommand(command); // CommandFlags.GUI_force_reboot
+                    // TODO would we want to passthrough and enter disconnected state?
+                    // If we stay in idle, HMI could in theory request stuff and never get an answer
                     return;
 
                 // BREAK cases
@@ -158,13 +169,17 @@ namespace DynamiX_HMI
                     serialController.SendGuiCommand(command); // CommandFlags.GUI_abort
                     break;
 
+                case CommandFlags.ESP_good_connection:
+                    optionPanel1.SendFailsafe();
+                    break;
+
                 case CommandFlags.ESP_not_connected:
                     // the state machine below sends the GUI back to Connecting (new handshake)
                     logger.SetMessage("ESP32 dropped the link (restarted, or it lost the GUI): reconnecting");
                     break;
 
-                case CommandFlags.ESP_tar_data:
-                    SetTarData(command);
+                case CommandFlags.ESP_bottom_out_data:
+                    SetBottomOutData(command);
                     break;
 
                 case CommandFlags.ESP_calibration_data:
@@ -198,11 +213,11 @@ namespace DynamiX_HMI
                 case StateTransition.Connected:
                     EnterStateConnected();
                     break;
-                case StateTransition.Tar:
-                    EnterStateTar();
+                case StateTransition.BottomOut:
+                    EnterStateBottomOut();
                     break;
-                case StateTransition.Panic:
-                    EnterStatePanic();
+                case StateTransition.Safety:
+                    EnterStateSafety();
                     break;
                 case StateTransition.Requesting:
                     EnterStateRequesting();
@@ -235,16 +250,6 @@ namespace DynamiX_HMI
             if (serialPanel.Visible)
             {
                 serialPanel.HidePanel();
-
-                // TODO: Redo this logic so it writes the proper text
-                if (serialController.TryGetName(out string name))
-                {
-                    buttonConnection.Text = name;
-                }
-                else
-                {
-                    buttonConnection.Text = "Not Connected";
-                }
             }
             else
             {
@@ -323,7 +328,7 @@ namespace DynamiX_HMI
         /// <summary> The user chose another project: not while the machine is busy, and not if that loses a run. </summary>
         private void ChangeProject(string folder)
         {
-            if (machineConnected && !machineController.IsIdle)
+            if (machineController.IsConnected && !machineController.IsIdle)
             {
                 logger.SetMessage("DENIED: stop the machine before changing the project");
                 return;
@@ -375,9 +380,34 @@ namespace DynamiX_HMI
             textBoxProject.Text = shown;
         }
 
+        /// <summary>
+        /// Rearm: the operator's own reset button. The ESP resets the drive's fault and, if the safety circuit
+        /// is closed (door shut, e-stop released), leaves the safety stop and answers ESP_emergency_clear, which
+        /// brings the machine back to Idle. If the circuit can't be closed it says so, and the machine stays stopped.
+        /// </summary>
+        private void buttonRearm_Click(object sender, EventArgs e)
+        {
+            if (!machineController.IsConnected)
+            {
+                logger.SetMessage("DENIED: Machine not connected");
+                return;
+            }
+            if (!machineController.IsSafety)
+            {
+                logger.SetMessage("Rearm: nothing to clear, the machine is not stopped for safety");
+                return;
+            }
+            logger.SetMessage("Rearm: asking the machine to reset the drive and the safety circuit");
+            serialController.SendGuiCommand(new CommandPacket(CommandFlags.GUI_rearm));
+        }
+
+        /// <summary>
+        /// TAR: the force now, with whatever is on the load cell (a mounting fixture included), is the zero of the
+        /// next runs. It is the average of the last TareBuffer.WindowS seconds of the live data, so it is instant.
+        /// </summary>
         private void buttonTar_Click(object sender, EventArgs e)
         {
-            if (!machineConnected)
+            if (!machineController.IsConnected)
             {
                 logger.SetMessage("DENIED: Machine not connected");
                 return;
@@ -387,16 +417,42 @@ namespace DynamiX_HMI
                 logger.SetMessage("DENIED: TAR only from Idle");
                 return;
             }
+            if (!tareBuffer.TryGet(out double mean, out double sigma, out int count, out double spanS))
+            {
+                logger.SetMessage("DENIED: TAR needs " + TareBuffer.MinSpanS.ToString("0.#") + " s of readings with the machine idle ("
+                                  + spanS.ToString("0.0") + " s so far)");
+                return;
+            }
+            AppSettings set = AppSettings.Current;
+            runCalibration.EmptyForceN = set.ForceN(mean);
+            double sigmaN = Math.Abs(set.ForceN(mean + sigma) - set.ForceN(mean));
+            logger.SetMessage("TAR: " + runCalibration.EmptyForceN.ToString("0.##") + " N (average of the last "
+                              + spanS.ToString("0.0") + " s, " + count + " readings, \u00B1" + sigmaN.ToString("0.##") + " N)");
+        }
+
+        /// <summary> Bottom out: the ESP finds the stroke and parks the yoke at the bottom. </summary>
+        private void buttonBottomOut_Click(object sender, EventArgs e)
+        {
+            if (!machineController.IsConnected)
+            {
+                logger.SetMessage("DENIED: Machine not connected");
+                return;
+            }
+            if (!machineController.IsIdle)
+            {
+                logger.SetMessage("DENIED: bottom out only from Idle");
+                return;
+            }
             if (!RequireProject())
             {
                 return;
             }
-            HandleSerialCommand(new CommandPacket(CommandFlags.GUI_TAR_request, "")); // Idle -> Tar
+            HandleSerialCommand(new CommandPacket(CommandFlags.GUI_bottom_out, "")); // Idle -> BottomOut
         }
 
         private void buttonMachineStart_Click(object sender, EventArgs e)
         {
-            if (!machineConnected)
+            if (!machineController.IsConnected)
             {
                 logger.SetMessage("DENIED: Machine not connected");
                 return;
@@ -443,13 +499,16 @@ namespace DynamiX_HMI
             // Actions:
             // Transition:
 
-            machineConnected = false;
-
             FinishRunIfInProgress();
 
             buttonConnection.Text = "Not Connected";
-            logger.SetState("State Disconnected");
+            logger.SetState("Disconnected");
 
+            groupBoxMachine.Text = "Machine Control: Not Connected";
+            buttonRearm.Enabled = false;
+            buttonTar.Enabled = false;
+            buttonBottomOut.Enabled = false;
+            buttonMachineStart.Enabled = false;
         }
 
         // 
@@ -462,12 +521,10 @@ namespace DynamiX_HMI
             // Actions:
             // Transition:
 
-            machineConnected = false;
-
             FinishRunIfInProgress(); // the ESP lost the link in the middle of a run
 
-            buttonConnection.Text = "Connected: Unknown";
-            logger.SetState("State Connecting");
+            buttonConnection.Text = "Connecting...";
+            logger.SetState("Connecting");
             serialPanel.StartConnectionTimeout(); // no answer in 2 s: the panel closes the port
             // TODO
             serialController.SendGuiCommand(new CommandPacket(CommandFlags.GUI_check_connection));
@@ -479,10 +536,14 @@ namespace DynamiX_HMI
             // Actions: Display updated connection message
             // Transition: Idle state
             serialPanel.ConnectionConfirmed(); // stop timeout timer
-            machineConnected = true;
 
             buttonConnection.Text = "Connected: Shock Dyno";
-            logger.SetState("State Idle");
+            logger.SetState("Idle");
+            groupBoxMachine.Text = "Machine Control: Armed";
+            buttonRearm.Enabled = false;
+            buttonTar.Enabled = true;
+            buttonBottomOut.Enabled = true;
+            buttonMachineStart.Enabled = true;
 
             serialController.SendGuiCommand(new CommandPacket(CommandFlags.GUI_abort)); // TODO: doublecheck
             // a lot of functions trigger the GUI_abort to return to idle
@@ -490,27 +551,33 @@ namespace DynamiX_HMI
             // maybe remove the one here to avoid double abort message
             // also: to send an abort on first connection, check for a ESP_good_connection instead
 
-            optionPanel1.SendFailsafe(); // the ESP may have rebooted with its default window
+            
         }
-        private void EnterStateTar()
+        private void EnterStateBottomOut()
         {
             // Condition: Idle
-            // Trigger: [TAR] button
-            // Actions: send the TAR request to the ESP
-            // Transition: Idle on <ESP_tar_data> (TAR done), <ESP_run_denied> (refused) or Stop
-            logger.SetState("State TAR");
-            serialController.SendGuiCommand(new CommandPacket(CommandFlags.GUI_TAR_request));
+            // Trigger: [Bottom out] button
+            // Actions: send the bottom out request to the ESP
+            // Transition: Idle on <ESP_bottom_out_data> (done), <ESP_run_denied> (refused) or Stop
+            logger.SetState("Bottom out");
+            serialController.SendGuiCommand(new CommandPacket(CommandFlags.GUI_bottom_out));
         }
 
-        private void EnterStatePanic()
+        private void EnterStateSafety()
         {
             // Condition: any connected state
             // Trigger: <ESP_emergency> (the ESP has already stopped the motor)
-            // Actions: tell the user how to get out (the heartbeat goes on: the ESP still needs it)
-            // Transition: Idle on <ESP_emergency_clear>
-            logger.SetState("State PANIC");
-            logger.SetMessage("PANIC: motor stopped. Fix the cause, press the yellow reset button on the machine, "
-                              + "then Stop if the panic doesn't clear by itself");
+            // Actions: tell the user how to get out (the heartbeat goes on: the ESP still needs it), enable Rearm
+            // Transition: Idle on <ESP_emergency_clear> (Rearm worked, or the machine's reset button was pressed)
+            logger.SetState("Safety");
+            logger.SetMessage("Safety active: the motor is stopped. Deal with the cause (door, e-stop), then press Rearm");
+
+
+            groupBoxMachine.Text = "Machine Control: Safety Active";
+            buttonRearm.Enabled = true;
+            buttonTar.Enabled = false;
+            buttonBottomOut.Enabled = false;
+            buttonMachineStart.Enabled = false;
         }
 
         private void EnterStateRequesting()
@@ -519,7 +586,7 @@ namespace DynamiX_HMI
             // Trigger: [Start] button has been clicked
             // Actions: Check wave formats, send run request to ESP
             // Transition: Requesting state
-            logger.SetState("State Requesting");
+            logger.SetState("Requesting");
 
             // ---------- Validating Run Configuration
             // Validate Callibration 
@@ -528,12 +595,13 @@ namespace DynamiX_HMI
 
 
             // Validating sequence
+            // (a row in mm/s needs the stroke, which the calibration of this run measures: its limits are
+            // checked after it, when the sequence is sent)
             int stepCount = 0;
-            if (sequencePanel1.MakeSequence(out List<CommandPacket> sequence))
+            if (sequencePanel1.CheckSequence(out stepCount))
             {
                 // Good sequence
                 logger.SetMessage("Good configuration sequence");
-                stepCount = sequence.Count;
             }
             else
             {
@@ -553,7 +621,7 @@ namespace DynamiX_HMI
 
         private void EnterStateCalibrating()
         {
-            logger.SetState("State Calibrating");
+            logger.SetState("Calibrating");
 
             // The force failsafe is no longer part of it: OptionPanel sends it (GUI_set_failsafe)
             // on each connection and whenever it changes.
@@ -568,23 +636,22 @@ namespace DynamiX_HMI
             // Trigger: <ESP_run_accepted>
             // Actions: set up point reception buffer, set graph to live mode, send wave, send start
             // Transition: AwaitingStart state
-            logger.SetState("State Starting");
+            logger.SetState("Starting");
+
+            // The speeds are worked out with the stroke the calibration just measured (SetCalibrationData). A step
+            // that can't be run with it (too fast for the drive, ...) stops the run here, before anything moves.
+            if (!sequencePanel1.MakeSequence(out List<CommandPacket> sequence)
+                || !sequencePanel1.GetPlan(out List<(double targetMmS, double hz, int cycles)> plan))
+            {
+                logger.SetMessage("ERROR: " + sequencePanel1.ErrorText + ". Run not started");
+                HandleSerialCommand(new CommandPacket(CommandFlags.GUI_abort, "")); // drops the run on the ESP, back to Idle
+                return;
+            }
 
             // A new run in the run list: the plan is what is sent to the ESP, the calibration what it just measured
-            if (!sequencePanel1.GetPlan(out List<(double targetMmS, double hz, int cycles)> plan))
-            {
-                plan = new List<(double, double, int)>();
-            }
             graphController.BeginRun(plan, runCalibration.Clone(), temperatureData, sequencePanel1.RunName);
 
             // Send every step of the sequence (CommandFlags.GUI_send_sequence), then the start command.
-            if (!sequencePanel1.MakeSequence(out List<CommandPacket> sequence))
-            {
-                // Don't start with a sequence the ESP can't run: tell it to drop the run
-                logger.SetMessage("ERROR: " + sequencePanel1.ErrorText + ". Run not started");
-                serialController.SendGuiCommand(new CommandPacket(CommandFlags.GUI_abort));
-                return;
-            }
 
             foreach (CommandPacket packet in sequence)
             {
@@ -601,7 +668,7 @@ namespace DynamiX_HMI
             // Trigger: <start_permition> recieved from ESP32
             // Actions: Set graphs to live view mode
             // Transition: Running state
-            logger.SetState("State Running");
+            logger.SetState("Running");
         }
         private void EnterStateFinished()
         {
@@ -609,7 +676,7 @@ namespace DynamiX_HMI
             // Trigger: <run_finished> sent from ESP
             // Actions: Process the run data 
             // Transition: Idle State
-            logger.SetState("State Finished");
+            logger.SetState("Finished");
 
             graphController.FinishRun();
 
@@ -625,14 +692,21 @@ namespace DynamiX_HMI
         {
             // Only once the ESP answered the handshake. Before that the connection panel's own
             // timeout decides, and the ESP may still be starting up.
-            if (!machineConnected || !serialController.IsConnected())
+            if (!machineController.IsConnected)
             {
                 return;
             }
 
+            // A port that isn't open any more is as lost as a silent one (it must not end the watchdog: nothing
+            // else would ever leave Connected).
+            if (!serialController.IsConnected())
+            {
+                EspLost("Serial port closed: disconnected");
+                return;
+            }
             if (serialController.SilenceMs > EspTimeoutMs)
             {
-                EspLost();
+                EspLost("ESP32 stopped responding: disconnected");
                 return;
             }
 
@@ -640,15 +714,19 @@ namespace DynamiX_HMI
         }
 
         /// <summary>
-        /// Nothing came from the ESP for EspTimeoutMs (unplugged, crashed, restarting): close the port
-        /// and send the machine to Disconnected. The drive has its own timeout to stop the motor.
+        /// Nothing came from the ESP for EspTimeoutMs (crashed, restarting), or the port itself failed
+        /// (unplugged): close the port and send the machine to Disconnected. The drive has its own timeout
+        /// to stop the motor.
         /// </summary>
-        private void EspLost()
+        private void EspLost(string message)
         {
-            const string message = "ESP32 stopped responding";
-            serialController.Disconnect(out _);
+            if (machineController.IsDisconnected)
+            {
+                return; // the timer and the port's own error can both get here: the first one counts
+            }
+            serialController.DropDeadPort(); // never waits: a port whose device is gone can hang Close
             serialPanel.ConnectionLost(message);
-            SafeHandleSerialCommand(new CommandPacket(CommandFlags.GUI_disconnected, message + ": disconnected"));
+            SafeHandleSerialCommand(new CommandPacket(CommandFlags.GUI_disconnected, message));
         }
 
         // --------------------------------------------------------
@@ -670,7 +748,7 @@ namespace DynamiX_HMI
         /// ESP_live_data, sent by the ESP every 200 ms: position, pos min, pos max, force, temperature.
         /// Each value is 24-bit two's complement, big-endian: raw counts (like the data points),
         /// except the temperature, in 0.01 degC.
-        /// Min/max come from the latest TAR or calibration (0 if neither was done), the stroke is
+        /// Min/max come from the latest bottom out or calibration (0 if neither was done), the stroke is
         /// computed here. The ESP sends 0 for any value it doesn't have.
         /// </summary>
         private void SetLiveData(CommandPacket command)
@@ -692,9 +770,18 @@ namespace DynamiX_HMI
             labelForceVal.Text = set.ForceN(force).ToString("0.##");
             optionPanel1.SetLiveRaw(position, force);
             graphController.AddLiveData(position, force);
+            // Only an idle machine gives a still load cell. 0 and 0 is the ESP's "no sensor values".
+            if (machineController.IsIdle && (position != 0 || force != 0))
+            {
+                tareBuffer.Add(tareClock.Elapsed.TotalSeconds, force);
+            }
+            else
+            {
+                tareBuffer.Clear();
+            }
             if (posMin == 0 && posMax == 0)
             {
-                // no TAR or calibration yet: converting 0 counts would show a made-up position
+                // no bottom out or calibration yet: converting 0 counts would show a made-up position
                 labelPosMinVal.Text = "-";
                 labelPosMaxVal.Text = "-";
                 labelStrokeVal.Text = "-";
@@ -714,25 +801,38 @@ namespace DynamiX_HMI
 
         }
 
-        private void SetTarData(CommandPacket command)
+        private void SetBottomOutData(CommandPacket command)
         {
-            // ESP_tar_data payload: [pos min][pos max][empty force], 24-bit raw counts (9 bytes)
-            if (command.payload.Length < 9)
+            // ESP_bottom_out_data payload: [pos min][pos max], 24-bit raw counts (6 bytes)
+            if (command.payload.Length < 6)
             {
-                logger.SetMessage("ERROR: bad TAR data (" + command.payload.Length + " bytes)");
+                logger.SetMessage("ERROR: bad bottom out data (" + command.payload.Length + " bytes)");
                 return;
             }
 
-            int rawBotP = DecodePayloadInt(command.payload, 0);
-            int rawTopP = DecodePayloadInt(command.payload, 3);
-            int rawEmptyF = DecodePayloadInt(command.payload, 6);
-
-            // Unit conversion (mm and N), or unchanged raw counts if it's off in the options
             AppSettings set = AppSettings.Current;
-            runCalibration.EmptyForceN = set.ForceN(rawEmptyF);
-            tarStrokeMm = Math.Abs(set.PositionMm(rawTopP) - set.PositionMm(rawBotP)); // abs: a negative scale swaps the ends
+            double mmA = set.PositionMm(DecodePayloadInt(command.payload, 0));
+            double mmB = set.PositionMm(DecodePayloadInt(command.payload, 3));
+            StrokeMeasured(Math.Abs(mmB - mmA), "bottom out"); // abs: a negative scale swaps the ends
+        }
 
-            sequencePanel1.UpdateStroke((float)tarStrokeMm, true);
+        /// <summary>
+        /// The ESP32 measured the stroke (a bottom out or a run's calibration). It becomes THE stroke: the speeds of
+        /// the next sequence are worked out with it. Further than StrokeChangeLimit from the last one is an error in
+        /// the log (the shock or the machine changed), and everything goes on.
+        /// </summary>
+        private void StrokeMeasured(double newStrokeMm, string source)
+        {
+            double previous = strokeMm;
+            strokeMm = newStrokeMm;
+            sequencePanel1.UpdateStroke((float)newStrokeMm, true);
+
+            string was = previous > 0 ? ", was " + previous.ToString("0.##") + " mm" : "";
+            logger.SetMessage("Stroke: " + newStrokeMm.ToString("0.##") + " mm (" + source + was + ")", LogLevel.Debug);
+            if (previous > 0 && Math.Abs(newStrokeMm - previous) > StrokeChangeLimit * previous)
+            {
+                logger.SetMessage("Stroke changed to " + newStrokeMm.ToString("0.##") + " mm", LogLevel.Error);
+            }
         }
 
         private void SetCalibrationData(CommandPacket command)
@@ -759,13 +859,10 @@ namespace DynamiX_HMI
             labelForceMinVal.Text = runCalibration.BottomForceN.ToString("0.##");
             labelForceMaxVal.Text = runCalibration.TopForceN.ToString("0.##");
 
-            // send a warning if the stroke is really far from the one saved in the metadata
-            // (the TAR stroke; skipped if there was no TAR, the stroke is still 0)
-            double stroke = runCalibration.StrokeMm;
-            double tarStroke = tarStrokeMm;
-            if (tarStroke > 0 && Math.Abs(stroke - tarStroke) > StrokeMismatchTolerance * tarStroke)
+            // the calibration measured the stroke: it replaces the last one, and this run uses it
+            if (runCalibration.Known)
             {
-                logger.SetMessage("Warning: Calibration stroke missmatch from tar");
+                StrokeMeasured(runCalibration.StrokeMm, "calibration");
             }
         }
 
@@ -785,19 +882,6 @@ namespace DynamiX_HMI
         {
             bool isChecked = ((CheckBox)sender).Checked;
             logger.ToggleVilisbity(LogLevel.Debug, isChecked);
-        }
-
-
-        [System.Runtime.InteropServices.DllImport("user32.dll")]
-        private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
-
-        [System.Runtime.InteropServices.DllImport("user32.dll")]
-        private static extern IntPtr GetDesktopWindow();
-
-        /// <summary> Starts the Windows screensaver (WM_SYSCOMMAND, SC_SCREENSAVE). Does nothing if none is set. </summary>
-        private void buttonSleep_Click(object? sender, EventArgs e)
-        {
-            SendMessage(GetDesktopWindow(), 0x0112, (IntPtr)0xF140, IntPtr.Zero);
         }
 
     }

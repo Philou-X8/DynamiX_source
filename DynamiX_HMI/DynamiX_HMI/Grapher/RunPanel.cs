@@ -293,22 +293,22 @@ namespace DynamiX_HMI.Grapher
             }
             foreach (RunEntry r in entries)
             {
-                ApplyColours(r, IsShown(r));
+                ApplyColours(r);
             }
         }
 
-        /// <summary> Draws the colour squares: the colours the graphs use if the run is shown, else only the chosen ones. </summary>
-        private void ApplyColours(RunEntry entry, bool shown)
+        /// <summary> Draws the colour squares. A hidden run keeps its colour, so the square never looks like a tick box. </summary>
+        private void ApplyColours(RunEntry entry)
         {
             if (!nodes.TryGetValue(entry, out TreeNode? root))
             {
                 return;
             }
-            SetSwatch(root, shown ? entry.Shown : entry.Custom);
+            SetSwatch(root, entry.Shown);
             foreach (TreeNode child in root.Nodes)
             {
                 var s = (StepEntry)child.Tag!;
-                SetSwatch(child, shown ? s.Shown : s.Custom ?? entry.Custom);
+                SetSwatch(child, s.Shown);
             }
         }
 

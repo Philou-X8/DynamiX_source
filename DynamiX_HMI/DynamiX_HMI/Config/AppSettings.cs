@@ -93,6 +93,9 @@ namespace DynamiX_HMI.Config
         [Category("6. Display"), DisplayName("Shift graph colours"), Description("Each speed of a run is drawn with the hue of the run's colour moved down by this much more than the speed before it (0 to 255 steps around the colour wheel, 255 = a full turn). 0 = every speed has the run's colour. A speed whose colour was picked by hand keeps it.")]
         public int GraphColourHueShift { get; set; } = 16;
 
+        [Category("6. Display"), DisplayName("Show analysis checkboxes"), Description("Show the Absolute speed and Remove static force checkboxes at the top of the Force/Pos, Force/Speed and Peak pages. They change the same settings as in 3. Analysis.")]
+        public bool ShowGraphToggles { get; set; } = true;
+
         // ------------------------------------------------------------------ conversions (not saved)
 
         /// <summary>The settings in use. Loaded at start-up, changed by the Options page.</summary>

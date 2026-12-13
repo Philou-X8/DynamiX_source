@@ -1,6 +1,7 @@
 #include "ads1256.h"
 #include <Arduino.h>
 #include <SPI.h>
+#include <string.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
@@ -20,7 +21,10 @@ constexpr uint8_t REG_STATUS = 0x00;
 constexpr uint8_t REG_MUX    = 0x01;
 constexpr uint8_t REG_ADCON  = 0x02;
 constexpr uint8_t REG_DRATE  = 0x03;
+constexpr uint8_t REG_IO     = 0x04;
+constexpr uint8_t REG_OFC0   = 0x05;   // OFC0-2, FSC0-2 follow
 constexpr uint8_t REG_COUNT  = 5;   // STATUS, MUX, ADCON, DRATE, IO
+constexpr uint8_t SAVED_COUNT = 7;  // IO, OFC0-2, FSC0-2
 constexpr uint8_t CHIP_ID    = 3;   // STATUS bits 7..4
 
 // Command-to-data delay t6 is 50 ADC clocks (6.5 us at 7.68 MHz).
@@ -79,6 +83,29 @@ void Ads1256::writeRegister(uint8_t reg, uint8_t value) {
     spi_->transfer(CMD_WREG | reg);
     spi_->transfer(0x00); // one register
     spi_->transfer(value);
+    delayMicroseconds(T6_US);
+    deselect();
+}
+
+void Ads1256::readRegisters(uint8_t first, uint8_t* out, uint8_t count) {
+    select();
+    spi_->transfer(CMD_RREG | first);
+    spi_->transfer(count - 1);
+    delayMicroseconds(T6_US);
+    for (uint8_t i = 0; i < count; i++) {
+        out[i] = spi_->transfer(0xFF);
+    }
+    delayMicroseconds(T6_US);
+    deselect();
+}
+
+void Ads1256::writeRegisters(uint8_t first, const uint8_t* values, uint8_t count) {
+    select();
+    spi_->transfer(CMD_WREG | first);
+    spi_->transfer(count - 1);
+    for (uint8_t i = 0; i < count; i++) {
+        spi_->transfer(values[i]);
+    }
     delayMicroseconds(T6_US);
     deselect();
 }
@@ -192,7 +219,29 @@ bool Ads1256::begin(SPIClass& spi, const Pins& pins, const Settings& settings, c
         whyFailed = "self-calibration never finished";
         return false;
     }
+
+    // 5. What the chip holds now, for registersIntact() and restoreRegisters().
+    readRegisters(REG_IO, saved_, SAVED_COUNT);
     return true;
+}
+
+bool Ads1256::registersIntact(uint8_t regs[REGISTER_COUNT]) {
+    readRegisters(REG_STATUS, regs, REGISTER_COUNT);
+    return (regs[REG_STATUS] & 0x0E) == (settings_.status & 0x0E) &&
+           regs[REG_DRATE] == settings_.drate &&
+           (regs[REG_IO] & 0xF0) == (saved_[0] & 0xF0) && // the low nibble follows the pins
+           memcmp(regs + REG_OFC0, saved_ + 1, SAVED_COUNT - 1) == 0;
+}
+
+bool Ads1256::restoreRegisters() {
+    // A chip that really reset is back in continuous read mode, where it
+    // ignores every command but this one.
+    sendCommand(CMD_SDATAC);
+    const uint8_t config[4] = {settings_.status, settings_.calMux, settings_.calAdcon, settings_.drate};
+    writeRegisters(REG_STATUS, config, sizeof(config));
+    writeRegisters(REG_IO, saved_, SAVED_COUNT);
+    uint8_t regs[REGISTER_COUNT];
+    return registersIntact(regs);
 }
 
 bool Ads1256::convert(uint8_t mux, uint8_t adcon, int32_t& value) {

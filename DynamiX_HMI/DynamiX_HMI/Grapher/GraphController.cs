@@ -15,7 +15,6 @@ namespace DynamiX_HMI.Grapher
     internal class GraphController
     {
         private const int MaxRunSamples = 3_000_000;   // safety cap, about 80 minutes at full rate
-        private const int DebugPoints = 16;            // debug tab: how many of the latest points are listed
 
         private record PendingSection(int Index, double Start, double End, double TempStart, double TempEnd);
 
@@ -139,7 +138,6 @@ namespace DynamiX_HMI.Grapher
                 liveBuffer.Add(now - (newest - s.T), s.F, s.X);
             }
             lastPointArrivalS = now;
-            graphPanel.SetDebugText(DebugText(samples));
 
             if (current != null && current.Run.Samples.Count < MaxRunSamples)
             {
@@ -557,19 +555,5 @@ namespace DynamiX_HMI.Grapher
             return celsius == 0 ? double.NaN : celsius;
         }
 
-        private static string DebugText(List<Sample> points)
-        {
-            var sb = new StringBuilder();
-            int first = Math.Max(0, points.Count - DebugPoints);
-            for (int i = first; i < points.Count; i++)
-            {
-                sb.Append("Point ").Append(i - first)
-                  .Append(": t=").Append(points[i].T.ToString("0.000000"))
-                  .Append(" , f=").Append(points[i].F.ToString("0.##"))
-                  .Append(" , p=").Append(points[i].X.ToString("0.##"))
-                  .Append('\n');
-            }
-            return sb.ToString();
-        }
     }
 }

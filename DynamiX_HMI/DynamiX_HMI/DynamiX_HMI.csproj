@@ -9,6 +9,8 @@
     <RootNamespace>DynamiX_HMI</RootNamespace>
     <ImplicitUsings>enable</ImplicitUsings>
     <Configurations>Debug;Release;Publish</Configurations>
+    <!-- The Dx icon (from the shock_dyno app) as the exe's icon; the window's icon is in MasterForm.resx. -->
+    <ApplicationIcon>Resources\dx.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>

@@ -63,6 +63,10 @@ bool MotorDrive::stop() {
     return stopped && zeroed;
 }
 
+bool MotorDrive::resetFault() {
+    return write(DRIVE_REG_CONTROL, DRIVE_CONTROL_FAULT_RESET, /*urgent=*/true);
+}
+
 bool MotorDrive::sendFrame(const uint8_t* frame, size_t length) {
     return send(frame, length);
 }

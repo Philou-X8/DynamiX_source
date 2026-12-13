@@ -3,7 +3,7 @@
 #include <stdint.h>
 
 // Building blocks for the sequences that move the yoke to a known place or
-// measure the load at a known place (TAR, bottom out, run calibration).
+// measure the load at a known place (bottom out, run calibration).
 // Header-only and free of Arduino dependencies, so the host tests check them.
 // Feed them spike-filtered values (Median5).
 
@@ -17,39 +17,6 @@ inline int32_t strokePermille(int32_t position, int32_t strokeMin, int32_t strok
     const int32_t fromMin = (int32_t)(((int64_t)position - strokeMin) * 1000 / span);
     return endIsHigh ? fromMin : 1000 - fromMin;
 }
-
-// The force with nothing moving: waits 'settleMs', then averages 'samples'.
-class RestForce {
-public:
-    void start(uint32_t nowMs, uint32_t settleMs, uint32_t samples) {
-        startMs_ = nowMs;
-        settleMs_ = settleMs;
-        samples_ = samples;
-        sum_ = 0;
-        count_ = 0;
-    }
-
-    // True once the average is complete.
-    bool update(int32_t force, uint32_t nowMs) {
-        if (nowMs - startMs_ < settleMs_) {
-            return false;
-        }
-        if (count_ < samples_) {
-            sum_ += force;
-            count_++;
-        }
-        return count_ >= samples_;
-    }
-
-    int32_t value() const { return count_ == 0 ? 0 : (int32_t)(sum_ / (int64_t)count_); }
-
-private:
-    uint32_t startMs_ = 0;
-    uint32_t settleMs_ = 0;
-    uint32_t samples_ = 0;
-    int64_t sum_ = 0;
-    uint32_t count_ = 0;
-};
 
 // Fires once when the yoke, on its way to one end of the stroke, passes a
 // point: it must first be seen in the other half of the stroke, so a yoke that

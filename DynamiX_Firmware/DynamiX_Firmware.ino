@@ -107,6 +107,17 @@ void loop() {
         esp_restart();
     }
 
+    // The ADC's register check: asked for when the machine leaves Idle, answered
+    // by the repairs the sensor task did. Before the sample, so a repair that
+    // came with it is known when the sample is judged.
+    if (g_stateMachine.takeAdcCheckRequest()) {
+        g_sensors.requestCheck();
+    }
+    AdcRecovery recovery;
+    while (g_sensors.takeRecovery(recovery)) {
+        g_stateMachine.onAdcRecovered(recovery, nowMs);
+    }
+
     // Only a new pair: the ADC makes ~650 per second, this loop runs 500 times.
     SensorSample sample;
     if (g_sensors.latest(sample) && sample.sequence != g_lastSequence) {

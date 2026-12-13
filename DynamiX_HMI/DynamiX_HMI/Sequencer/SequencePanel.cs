@@ -12,13 +12,13 @@ namespace DynamiX_HMI.Sequencer
     ///   | speed | speed unit | duration | duration unit | remove |
     /// Speed units: mm/s (default), m/s, drive Hz, yoke RPM. Duration units: cycles (default), seconds.
     /// Type in the empty row at the bottom (or press Add) to add a step: it takes the units and the duration of the
-    /// row above, 5 cycles at first. A row that can't be used is shaded and its tooltip says why.
-    /// A speed in mm/s or m/s needs the stroke, which comes from the TAR (UpdateStroke).
+    /// row above, 3 cycles at first. A row that can't be used is shaded and its tooltip says why.
+    /// A speed in mm/s or m/s needs the stroke, which comes from the last bottom out or run calibration (UpdateStroke).
     /// </summary>
     public partial class SequencePanel : UserControl
     {
         private const string DefaultSpeedUnit = "mm/s";
-        private const string DefaultDuration = "5";
+        private const string DefaultDuration = "3";
         private const string DefaultDurationUnit = "cycles";
         private const string FileHeader = "# DynamiX test sequence: speed, speed unit, duration, duration unit";
 
@@ -36,7 +36,7 @@ namespace DynamiX_HMI.Sequencer
             InitializeComponent();
         }
 
-        /// <summary> The stroke from the TAR (mm). Rows in mm/s or m/s can't be used without it. </summary>
+        /// <summary> The last stroke measured (mm). Rows in mm/s or m/s are resolved with it; the run's calibration updates it. </summary>
         public void UpdateStroke(float newStroke, bool isValid)
         {
             bool known = isValid && newStroke > 0;
@@ -55,7 +55,7 @@ namespace DynamiX_HMI.Sequencer
         /// Reads every row. False if one can't be used (ErrorText says which and why), or the sequence is empty
         /// or longer than the ESP32 accepts.
         /// </summary>
-        private bool TryReadSteps(out List<PlanStep> steps)
+        private bool TryReadSteps(out List<PlanStep> steps, bool deferUnknownStroke = false)
         {
             gridSequence.EndEdit(); // a value still being typed counts
             steps = new List<PlanStep>();
@@ -68,7 +68,7 @@ namespace DynamiX_HMI.Sequencer
                     continue;
                 }
                 number++;
-                if (!Resolve(row, out PlanStep step, out string error))
+                if (!Resolve(row, out PlanStep step, out string error, deferUnknownStroke))
                 {
                     ErrorText = "Step " + number + ": " + error;
                     steps.Clear();
@@ -90,16 +90,28 @@ namespace DynamiX_HMI.Sequencer
             return true;
         }
 
-        private bool Resolve(DataGridViewRow row, out PlanStep step, out string error)
+        private bool Resolve(DataGridViewRow row, out PlanStep step, out string error, bool deferUnknownStroke = false)
         {
             return SequenceMath.TryResolve(CellText(row, columnSpeed), CellText(row, columnSpeedUnit),
                                            CellText(row, columnDuration), CellText(row, columnDurationUnit),
-                                           strokeMm, strokeKnown, out step, out error);
+                                           strokeMm, strokeKnown, out step, out error, deferUnknownStroke);
         }
 
         private static string CellText(DataGridViewRow row, DataGridViewColumn column)
         {
             return Convert.ToString(row.Cells[column.Index].Value) ?? "";
+        }
+
+        /// <summary>
+        /// The check before a run is requested: the sequence is well formed (rows, units, count). A row in mm/s or m/s
+        /// without a known stroke passes with what can be checked: the run's calibration measures the stroke, and the
+        /// sequence is read again after it (MakeSequence), which is where its limits are checked.
+        /// </summary>
+        public bool CheckSequence(out int stepCount)
+        {
+            bool ok = TryReadSteps(out List<PlanStep> steps, deferUnknownStroke: true);
+            stepCount = steps.Count;
+            return ok;
         }
 
         /// <summary>
@@ -174,14 +186,6 @@ namespace DynamiX_HMI.Sequencer
             return (DefaultSpeedUnit, DefaultDuration, DefaultDurationUnit);
         }
 
-        private void AddRow()
-        {
-            var (speedUnit, duration, durationUnit) = NewRowValues();
-            int index = gridSequence.Rows.Add("", speedUnit, duration, durationUnit, "");
-            gridSequence.CurrentCell = gridSequence[columnSpeed.Index, index];
-            gridSequence.BeginEdit(true);
-        }
-
         /// <summary> Shades the rows that can't be used and puts what each one means in its tooltip. </summary>
         private void RefreshRows()
         {
@@ -192,12 +196,14 @@ namespace DynamiX_HMI.Sequencer
                 {
                     continue;
                 }
-                bool ok = Resolve(row, out PlanStep step, out string error);
+                bool ok = Resolve(row, out PlanStep step, out string error, deferUnknownStroke: true);
                 foreach (DataGridViewColumn column in inputs)
                 {
                     DataGridViewCell cell = row.Cells[column.Index];
                     cell.Style.BackColor = ok ? Color.Empty : Color.MistyRose;
-                    cell.ToolTipText = ok ? SequenceMath.Describe(step) : error;
+                    cell.ToolTipText = !ok ? error
+                                     : step.DriveHz > 0 ? SequenceMath.Describe(step)
+                                     : "Resolved with the stroke the run's calibration measures";
                 }
             }
         }
@@ -354,9 +360,9 @@ namespace DynamiX_HMI.Sequencer
 
         // ------------------------------------------------------------------ events (wired in SequencePanel.Designer.cs)
 
-        private void buttonAdd_Click(object? sender, EventArgs e)
+        private void buttonClear_Click(object? sender, EventArgs e)
         {
-            AddRow();
+            ReplaceRows(new List<string[]>());
         }
 
         private void buttonSave_Click(object? sender, EventArgs e)

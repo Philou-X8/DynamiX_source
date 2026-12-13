@@ -61,11 +61,16 @@ namespace DynamiX_HMI.Sequencer
         }
 
         /// <summary>
-        /// Resolves a row. strokeMm is the stroke from the last TAR (strokeKnown false before one): speeds in mm/s or
-        /// m/s need it, and so does the target speed that is recorded with the run. On failure 'error' says what to fix.
+        /// Resolves a row. strokeMm is the last stroke measured (a bottom out or a run's calibration; strokeKnown false
+        /// before one): speeds in mm/s or m/s need it, and so does the target speed that is recorded with the run.
+        /// On failure 'error' says what to fix.
+        /// deferUnknownStroke: a row that needs the stroke when it isn't known is accepted if its text is fine, with an
+        /// empty step (DriveHz 0). Used before a run's calibration, which measures the stroke; the row is resolved
+        /// again after it.
         /// </summary>
         public static bool TryResolve(string? speedText, string? speedUnitText, string? durationText, string? durationUnitText,
-                                      double strokeMm, bool strokeKnown, out PlanStep step, out string error)
+                                      double strokeMm, bool strokeKnown, out PlanStep step, out string error,
+                                      bool deferUnknownStroke = false)
         {
             step = default;
             error = "";
@@ -100,7 +105,11 @@ namespace DynamiX_HMI.Sequencer
                 default:
                     if (!haveStroke)
                     {
-                        error = "a speed in " + SpeedUnitNames[(int)speedUnit] + " needs the stroke: run a TAR first, or use drive Hz or yoke RPM";
+                        if (deferUnknownStroke)
+                        {
+                            return TryCheckDuration(durationText, durationUnitText, out error);
+                        }
+                        error = "a speed in " + SpeedUnitNames[(int)speedUnit] + " needs the stroke: bottom out first, or use drive Hz or yoke RPM";
                         return false;
                     }
                     double metersPerSecond = speedUnit == SpeedUnit.MmPerS ? speed / 1000.0 : speed;
@@ -143,6 +152,35 @@ namespace DynamiX_HMI.Sequencer
 
             double targetMmS = haveStroke ? Math.PI * strokeMm * yokeHz : 0.0;
             step = new PlanStep(targetMmS, driveHz, cycles, yokeHz);
+            return true;
+        }
+
+        /// <summary>
+        /// What can be checked about the duration without the stroke: that it is a number, and for cycles that it is
+        /// in range. (A duration in seconds becomes cycles with the stroke.)
+        /// </summary>
+        private static bool TryCheckDuration(string? durationText, string? durationUnitText, out string error)
+        {
+            error = "";
+            if (!TryParseNumber(durationText, out double duration) || duration <= 0)
+            {
+                error = "the duration must be a number above 0";
+                return false;
+            }
+            if (!TryParseDurationUnit(durationUnitText, out DurationUnit durationUnit))
+            {
+                error = "pick a duration unit";
+                return false;
+            }
+            if (durationUnit == DurationUnit.Cycles)
+            {
+                int cycles = (int)Math.Round(duration, MidpointRounding.AwayFromZero);
+                if (cycles < 1 || cycles > MaxCycles)
+                {
+                    error = "the cycles must be 1 to " + MaxCycles;
+                    return false;
+                }
+            }
             return true;
         }
 

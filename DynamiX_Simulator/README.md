@@ -11,7 +11,7 @@ COM port: choose **Simulator** (first entry of the COM port list) and press Conn
 2. Build the HMI. Its project copies the DLL next to the exe when it exists. Without it, the HMI works as before and
    selecting Simulator says the DLL is missing.
 
-`bin\selftest.exe` talks to the DLL like the HMI does (handshake, TAR, calibration, a two-speed run, reboot) at 4x speed
+`bin\selftest.exe` talks to the DLL like the HMI does (handshake, bottom out, calibration, a two-speed run, reboot) at 4x speed
 and prints `SIM OK`.
 
 ## How it is made
@@ -30,7 +30,7 @@ and prints `SIM OK`.
 
 Numbers are at the top of the `Plant` section of `sim.cpp`: 25 mm stroke, 2 N·s/mm compression and 3.5 rebound damping
 (plus a quadratic part), 100 N preload and 4 N/mm gas spring, a 2 N sawtooth locked to the position, noise, and the
-damper heating with the damping power. The sensor scales equal the HMI's default calibration. The shock is taken off
-during a TAR (the empty load is the 13.4 N fixture) and put back after it.
+damper heating with the damping power. The sensor scales equal the HMI's default calibration. A shock is mounted from
+the start (`dynamix_sim_set_shock_mounted(0)` takes it off: the load cell then reads the 13.4 N fixture alone).
 
 Not simulated: drive faults and the RS-485 timeout, the e-stop and door (the safety relay is always closed), ADC faults.
